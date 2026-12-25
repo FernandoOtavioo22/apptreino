@@ -86,6 +86,19 @@ export async function iniciarRotina(id: string, data?: string) {
   return criar(r.nome, r.id, r.itens, data)
 }
 
+export interface PreviaRotina { rotina: Rotina; itens: { ex: Exercicio; series: Serie[]; ultima: string | null }[] }
+/** Mostra o que a rotina traria, com as mesmas cargas do início de verdade, sem gravar nada. */
+export async function previaRotina(id: string, data = dataLocal()): Promise<PreviaRotina | null> {
+  const rotina = await db.rotinas.get(id)
+  if (!rotina) return null
+  const s: Sessao = { id: '', data, inicio: data === dataLocal() ? Date.now() : null, fim: null, criadaEm: Date.now(), nome: rotina.nome, grupos: [], rotinaId: id, exercicios: [], observacao: '', status: 'andamento', origem: 'app' }
+  const itens = await Promise.all(rotina.itens.map(async i => {
+    const ex = await db.exercicios.get(i.exercicioId)
+    return ex ? { ex, series: await montar(s, ex.id, i.series, i), ultima: (await ultimaVez(ex.id, s))?.data ?? null } : null
+  }))
+  return { rotina, itens: itens.filter(i => i !== null) }
+}
+
 export async function itensDaSessao(id: string): Promise<ItemRotina[]> {
   const s = await db.sessoes.get(id)
   const series = (await seriesDe(id)).filter(x => x.concluida && x.tipo !== 'aquecimento')

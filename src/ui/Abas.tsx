@@ -4,7 +4,7 @@ import { db, novoId, lerConfig, salvarConfig } from '../dados/db.ts'
 import { situacaoBackup } from '../dados/copia.ts'
 import * as t from '../dados/treino.ts'
 import { dataCurta, dataLocal, dataLonga, haQuanto, paraDate } from '../dominio/datas.ts'
-import { juntar, plural } from '../dominio/formato.ts'
+import { juntar, plural, resumoSeries } from '../dominio/formato.ts'
 import type { Sessao } from '../dominio/tipos.ts'
 import { Botao, BotaoIcone, CAIXA, Campo, Chave, Folha, Icone, Opcoes, Tela, useAviso } from './base.tsx'
 import { ehIOS, instalado } from './dispositivo.ts'
@@ -21,10 +21,23 @@ export const LinhaSessao = ({ s, tocar }: { s: Sessao; tocar: () => void }) => (
   </button>
 )
 
+/** Ver a rotina não começa nada: o treino só nasce no botão. */
+function VerRotina({ id, data, aberta, fechar, comecar, editar }: { id: string; data?: string; aberta: boolean; fechar: () => void; comecar: () => void; editar: () => void }) {
+  const p = useLiveQuery(() => t.previaRotina(id, data), [id, data])
+  if (!p) return null
+  return (
+    <Folha titulo={p.rotina.nome} fechar={fechar} rodape={<div className="flex gap-2"><Botao className="min-h-16 px-5" onClick={editar}>Editar</Botao><Botao estilo="marca" className="min-h-16 flex-1 text-lg" disabled={aberta || !p.itens.length} onClick={comecar}>Começar treino</Botao></div>}>
+      {aberta && <p className="pb-2 text-suave">Há um treino aberto. Termine-o ou descarte-o para começar este.</p>}
+      {!p.itens.length && <p className="py-4 text-suave">Esta rotina ainda não tem exercícios.</p>}
+      <ul className="divide-y divide-linha">{p.itens.map(({ ex, series, ultima }) => <li key={ex.id} className="py-2.5"><span className="flex justify-between gap-3"><span className="font-semibold">{ex.nome}</span><span className="n shrink-0 text-sm text-suave">{ultima ? dataCurta(ultima) : 'nunca feito'}</span></span><span className="n block text-suave">{ultima ? resumoSeries(series.filter(s => s.tipo !== 'aquecimento')) : plural(series.length, 'série', 'séries')}</span></li>)}</ul>
+    </Folha>
+  )
+}
+
 export function AbaTreino({ abrirTreino, abrirRotina, abrirCopia, novaVersao, atualizar }: { abrirCopia: () => void; abrirTreino: (id: string) => void; abrirRotina: (id: string) => void; novaVersao: boolean; atualizar: () => void }) {
   const avisar = useAviso()
-  const d = useLiveQuery(async () => ({ aberta: await t.sessaoAberta(), rotinas: await t.rotinasComData(), recentes: (await t.sessoesRecentes()).slice(0, 30), copia: await situacaoBackup() }))
-  const [data, setData] = useState<string | null>(null), [folha, setFolha] = useState<null | 'repetir' | 'data'>(null)
+  const d = useLiveQuery(async () => ({ ...(await (async () => { const aberta = await t.sessaoAberta(); return { aberta, feitas: aberta ? (await t.seriesDe(aberta.id)).filter(s => s.concluida).length : 0 } })()), rotinas: await t.rotinasComData(), recentes: (await t.sessoesRecentes()).slice(0, 30), copia: await situacaoBackup() }))
+  const [data, setData] = useState<string | null>(null), [folha, setFolha] = useState<null | 'repetir' | 'data'>(null), [vendo, setVendo] = useState<string | null>(null)
   if (!d) return null
   const { aberta, rotinas, recentes } = d
   const passada = data && data !== dataLocal() ? data : undefined
@@ -32,7 +45,7 @@ export function AbaTreino({ abrirTreino, abrirRotina, abrirCopia, novaVersao, at
   const novaRotina = async () => { const id = novoId(); await db.rotinas.add({ id, nome: 'Nova rotina', itens: [] }); abrirRotina(id) }
   return (
     <Tela titulo="Treino" rodape={aberta
-      ? <Botao estilo="marca" className="min-h-18 w-full text-xl" onClick={() => abrirTreino(aberta.id)}>Continuar treino</Botao>
+      ? <div className="flex gap-2">{d.feitas === 0 && <Botao className="min-h-18 px-5" onClick={async () => { const u = await t.excluirSessao(aberta.id); avisar('Treino descartado', u) }}>Descartar</Botao>}<Botao estilo="marca" className="min-h-18 flex-1 text-xl" onClick={() => abrirTreino(aberta.id)}>Continuar treino</Botao></div>
       : <div className="space-y-2">
         <div className="flex gap-2"><Botao className="flex-1" disabled={!recentes.length} onClick={() => setFolha('repetir')}>Repetir um treino</Botao><Botao className="flex-1" onClick={() => setFolha('data')}>Data passada</Botao></div>
         <Botao estilo="marca" className="min-h-18 w-full text-xl" onClick={() => comecar(() => t.iniciarVazio(passada))}>Começar treino vazio</Botao>
@@ -44,14 +57,14 @@ export function AbaTreino({ abrirTreino, abrirRotina, abrirCopia, novaVersao, at
           {!recentes.length && !rotinas.length && !aberta && (instalado() || !ehIOS()) && <div className="rounded-xl bg-painel p-4"><p className="font-bold">Traga seus treinos prontos</p><p className="mt-1 text-suave">O arquivo do histórico traz suas rotinas, com as últimas cargas e repetições já preenchidas.</p><Botao estilo="marca" className="mt-3 w-full" onClick={abrirCopia}>Importar meus treinos</Botao></div>}
           {d.copia.lembrar && !aberta && <div className="flex items-center gap-3 rounded-xl bg-painel p-4"><span className="flex-1">{d.copia.ultimo ? `Último backup ${haQuanto(dataLocal(new Date(d.copia.ultimo)))}.` : 'Você ainda não fez backup.'} {plural(d.copia.novos, 'treino novo', 'treinos novos')} sem cópia.</span><Botao onClick={abrirCopia}>Backup</Botao></div>}
           {passada && !aberta && <div className="flex items-center gap-3 rounded-xl border border-tinta p-3"><span className="flex-1">Registrando em <strong>{dataLonga(passada).toLowerCase()}</strong>. Escolha como começar.</span><Botao onClick={() => setData(null)}>Cancelar</Botao></div>}
-          {aberta && <p className="text-suave">“{aberta.nome}”, de {dataCurta(aberta.data)}, está aberto. Termine-o para começar outro.</p>}
+          {aberta && <p className="text-suave">“{aberta.nome}”, de {dataCurta(aberta.data)}, está aberto{d.feitas ? `, com ${plural(d.feitas, 'série feita', 'séries feitas')}. Termine-o para começar outro.` : ', sem nenhuma série feita. Continue ou descarte.'}</p>}
         </div>
         <section className="mt-auto pt-4">
           <div className="flex items-center justify-between"><h2 className="text-sm font-semibold text-suave">Minhas rotinas</h2><button type="button" onClick={novaRotina} className="min-h-12 px-2 font-semibold text-tinta">Nova rotina</button></div>
           {!rotinas.length && <p className="pb-2 text-suave">Nenhuma ainda. Importe seu histórico ou salve um treino como rotina ao terminar.</p>}
           {rotinas.map(({ rotina: r, ultima }) => (
             <div key={r.id} className="mb-2 flex items-center rounded-xl bg-painel">
-              <button type="button" disabled={!!aberta || !r.itens.length} onClick={() => comecar(() => t.iniciarRotina(r.id, passada))} className="min-h-18 min-w-0 flex-1 py-3 pl-4 text-left disabled:opacity-60">
+              <button type="button" onClick={() => setVendo(r.id)} className="min-h-18 min-w-0 flex-1 py-3 pl-4 text-left">
                 <span className="block truncate text-lg font-bold">{r.nome}</span>
                 <span className="n block truncate text-sm text-suave">{plural(r.itens.length, 'exercício', 'exercícios')} · {ultima ? `${dataCurta(ultima)}, ${haQuanto(ultima)}` : 'nunca feita'}</span>
               </button>
@@ -60,6 +73,7 @@ export function AbaTreino({ abrirTreino, abrirRotina, abrirCopia, novaVersao, at
           ))}
         </section>
       </div>
+      {vendo && <VerRotina id={vendo} data={passada} aberta={!!aberta} fechar={() => setVendo(null)} editar={() => abrirRotina(vendo)} comecar={() => comecar(() => t.iniciarRotina(vendo, passada))} />}
       {folha === 'repetir' && <Folha titulo="Repetir qual treino?" fechar={() => setFolha(null)}>{recentes.map(s => <LinhaSessao key={s.id} s={s} tocar={() => comecar(() => t.repetirSessao(s.id, passada))} />)}</Folha>}
       {folha === 'data' && <Folha titulo="Registrar em data passada" fechar={() => setFolha(null)}>
         <Campo rotulo="Dia do treino"><input type="date" max={dataLocal()} value={data ?? dataLocal()} onChange={e => setData(e.target.value && e.target.value <= dataLocal() ? e.target.value : null)} className={CAIXA} /></Campo>

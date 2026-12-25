@@ -73,6 +73,17 @@ describe('pré-preenchimento pela última vez', () => {
     const id = await t.iniciarVazio(); await t.adicionarExercicio(id, EX)
     expect((await t.seriesDe(id))[0]).toMatchObject({ carga: 30, reps: 8 })
   })
+  it('ver a rotina mostra as cargas da última vez e não inicia treino', async () => {
+    const r = await t.salvarComoRotina(await treinar(EX, [[50, 8], [50, 7]]), 'Costas')
+    relogio('2026-12-05T18:00:00-03:00')
+    const antes = [await db.sessoes.count(), await db.series.count()]
+    const p = (await t.previaRotina(r))!
+    expect([await db.sessoes.count(), await db.series.count()]).toEqual(antes)
+    expect(await t.sessaoAberta()).toBeUndefined()
+    const id = await t.iniciarRotina(r), limpa = (l: { carga: number | null; reps: number | null }[]) => l.map(s => [s.carga, s.reps])
+    expect(limpa(p.itens[0].series)).toEqual(limpa(await t.seriesDe(id)))
+    expect(limpa(p.itens[0].series)).toEqual([[50, 8], [50, 7]])
+  })
   it('mantém a faixa de repetições', async () => {
     const a = await treinar(EX, [[50, 6]])
     await db.series.where({ sessaoId: a }).modify({ repsMax: 8 })

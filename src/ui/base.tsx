@@ -73,7 +73,7 @@ export function Tela({ titulo, voltar, acao, rodape, children }: { titulo: React
   )
 }
 
-export function Folha({ titulo, fechar, children }: { titulo: string; fechar: () => void; children: ReactNode }) {
+export function Folha({ titulo, fechar, children, rodape }: { titulo: string; fechar: () => void; children: ReactNode; rodape?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     ref.current?.focus()
@@ -86,6 +86,7 @@ export function Folha({ titulo, fechar, children }: { titulo: string; fechar: ()
       <div ref={ref} tabIndex={-1} role="dialog" aria-modal aria-label={titulo} onClick={e => e.stopPropagation()} className="base lados flex max-h-[88%] flex-col rounded-t-2xl bg-painel pt-2 outline-none">
         <div className="flex items-center"><h2 className="min-w-0 flex-1 truncate text-lg font-bold">{titulo}</h2><BotaoIcone icone="fechar" rotulo="Fechar" onClick={fechar} className="-mr-3" /></div>
         <div className="min-h-0 overflow-y-auto overscroll-contain pb-2">{children}</div>
+        {rodape && <div className="shrink-0 border-t border-linha pt-3">{rodape}</div>}
       </div>
     </div>
   )
