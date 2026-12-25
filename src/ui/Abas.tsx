@@ -7,6 +7,7 @@ import { dataCurta, dataLocal, dataLonga, haQuanto, paraDate } from '../dominio/
 import { juntar, num, plural, resumoSeries } from '../dominio/formato.ts'
 import type { Sessao } from '../dominio/tipos.ts'
 import { Botao, BotaoIcone, CAIXA, Campo, Chave, Folha, Icone, Opcoes, Tela, useAviso } from './base.tsx'
+import type { Atualizacao } from './atualizacao.ts'
 import { ehIOS, instalado } from './dispositivo.ts'
 
 export function ComoInstalar() {
@@ -53,7 +54,7 @@ export function AbaTreino({ abrirTreino, abrirRotina, abrirCopia, novaVersao, at
       <div className="flex min-h-full flex-col">
         <div className="space-y-3">
           {!instalado() && ehIOS() && <div className="rounded-xl bg-painel p-4"><p className="mb-2 font-bold">Instale antes de registrar</p><ComoInstalar /><p className="mt-2 text-sm text-suave">O Safari e o app instalado guardam dados separados. Importe seu histórico só depois de instalar.</p></div>}
-          {novaVersao && <div className="flex items-center gap-3 rounded-xl bg-painel p-4"><span className="flex-1">Há uma versão nova.{aberta && ' Atualize depois de terminar o treino.'}</span>{!aberta && <Botao onClick={atualizar}>Atualizar</Botao>}</div>}
+          {novaVersao && <div className="flex items-center gap-3 rounded-xl bg-painel p-4"><span className="flex-1">Há uma versão nova.{aberta && ' Atualizar não perde nada do treino aberto.'}</span><Botao onClick={atualizar}>Atualizar</Botao></div>}
           {!recentes.length && !rotinas.length && !aberta && (instalado() || !ehIOS()) && <div className="rounded-xl bg-painel p-4"><p className="font-bold">Traga seus treinos prontos</p><p className="mt-1 text-suave">O arquivo do histórico traz suas rotinas, com as últimas cargas e repetições já preenchidas.</p><Botao estilo="marca" className="mt-3 w-full" onClick={abrirCopia}>Importar meus treinos</Botao></div>}
           {d.copia.lembrar && !aberta && <div className="flex items-center gap-3 rounded-xl bg-painel p-4"><span className="flex-1">{d.copia.ultimo ? `Último backup ${haQuanto(dataLocal(new Date(d.copia.ultimo)))}.` : 'Você ainda não fez backup.'} {plural(d.copia.novos, 'treino novo', 'treinos novos')} sem cópia.</span><Botao onClick={abrirCopia}>Backup</Botao></div>}
           {passada && !aberta && <div className="flex items-center gap-3 rounded-xl border border-tinta p-3"><span className="flex-1">Registrando em <strong>{dataLonga(passada).toLowerCase()}</strong>. Escolha como começar.</span><Botao onClick={() => setData(null)}>Cancelar</Botao></div>}
@@ -83,8 +84,9 @@ export function AbaTreino({ abrirTreino, abrirRotina, abrirCopia, novaVersao, at
   )
 }
 
-export function AbaAjustes({ abrirExercicios, abrirCopia }: { abrirExercicios: () => void; abrirCopia: () => void }) {
+export function AbaAjustes({ abrirExercicios, abrirCopia, atualizacao }: { atualizacao: Atualizacao; abrirExercicios: () => void; abrirCopia: () => void }) {
   const c = useLiveQuery(lerConfig), copia = useLiveQuery(() => situacaoBackup())
+  const [busca, setBusca] = useState<'' | 'procurando' | 'em-dia' | 'sem-rede' | 'nova'>('')
   const [guardado, setGuardado] = useState<boolean | null>(null)
   useEffect(() => { void (async () => setGuardado((await navigator.storage?.persisted?.()) ?? false))() }, [])
   if (!c) return null
@@ -101,7 +103,8 @@ export function AbaAjustes({ abrirExercicios, abrirCopia }: { abrirExercicios: (
           <p className="text-sm text-suave">{guardado ? 'O sistema não apaga os dados sozinho para liberar espaço.' : 'O sistema pode apagar os dados se faltar espaço. Instalar na Tela de Início ajuda.'} Remover o app apaga tudo.</p>
           {!guardado && guardado !== null && <Botao className="mt-3" onClick={async () => setGuardado((await navigator.storage?.persist?.()) ?? false)}>Pedir proteção</Botao>}
         </div>
-        <div className="py-4"><p className="mb-2 font-semibold">{instalado() ? 'App instalado' : 'Instalar no iPhone'}</p>{!instalado() && <ComoInstalar />}<p className="mt-2 text-sm text-suave">Versão {__VERSAO__}. Os dados ficam só neste aparelho.</p></div>
+        <div className="flex items-center gap-3 py-4"><span className="flex-1" role="status"><span className="font-semibold">Versão {__VERSAO__}</span><span className="block text-sm text-suave">{atualizacao.nova ? 'Há uma versão nova pronta.' : busca === 'procurando' ? 'Procurando…' : busca === 'em-dia' ? 'Você já tem a mais nova.' : busca === 'sem-rede' ? 'Não consegui verificar. Confira a internet.' : 'O app procura versões novas ao abrir.'}</span></span>{atualizacao.nova ? <Botao estilo="marca" onClick={atualizacao.aplicar}>Atualizar</Botao> : <Botao disabled={busca === 'procurando'} onClick={async () => { setBusca('procurando'); setBusca(await atualizacao.procurar()) }}>Procurar</Botao>}</div>
+        <div className="py-4"><p className="mb-2 font-semibold">{instalado() ? 'App instalado' : 'Instalar no iPhone'}</p>{!instalado() && <ComoInstalar />}<p className="mt-2 text-sm text-suave">Os dados ficam só neste aparelho.</p></div>
       </div>
     </Tela>
   )

@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { useRegisterSW } from 'virtual:pwa-register/react'
 import { db, lerConfig } from './dados/db.ts'
 import * as t from './dados/treino.ts'
 import { dataLocal } from './dominio/datas.ts'
@@ -9,6 +8,7 @@ import { TelaCopia } from './ui/Copia.tsx'
 import { AbaEvolucao, TelaExercicio } from './ui/Evolucao.tsx'
 import { AbaHistorico } from './ui/Historico.tsx'
 import { Icone, ProvedorAviso, useAviso, type NomeIcone } from './ui/base.tsx'
+import { useAtualizacao } from './ui/atualizacao.ts'
 import { prepararSom, tocarAviso } from './ui/dispositivo.ts'
 import { EditorExercicio, ListaExercicios } from './ui/Exercicios.tsx'
 import { TelaResumo } from './ui/Resumo.tsx'
@@ -41,7 +41,7 @@ function useAvisoDescanso() {
 function Conteudo({ inicial }: { inicial: Tela[] }) {
   const avisar = useAviso()
   const [aba, setAba] = useState<Aba>('treino'), [pilha, setPilha] = useState<Tela[]>(inicial), [mes, setMes] = useState(() => dataLocal().slice(0, 7))
-  const { needRefresh: [novaVersao], updateServiceWorker } = useRegisterSW()
+  const atualizacao = useAtualizacao(pilha.length === 0)
   const config = useLiveQuery(lerConfig)
   useAvisoDescanso()
 
@@ -83,10 +83,10 @@ function Conteudo({ inicial }: { inicial: Tela[] }) {
   return (
     <div className="flex h-full flex-col">
       <div className="min-h-0 flex-1 [&_footer]:pb-3">
-        {aba === 'treino' && <AbaTreino abrirCopia={() => abrir({ t: 'copia' })} abrirTreino={abrirTreino} abrirRotina={id => abrir({ t: 'rotina', id })} novaVersao={novaVersao} atualizar={() => updateServiceWorker(true)} />}
+        {aba === 'treino' && <AbaTreino abrirCopia={() => abrir({ t: 'copia' })} abrirTreino={abrirTreino} abrirRotina={id => abrir({ t: 'rotina', id })} novaVersao={atualizacao.nova} atualizar={atualizacao.aplicar} />}
         {aba === 'historico' && <AbaHistorico mes={mes} setMes={setMes} abrir={id => abrir({ t: 'resumo', id, recem: false })} />}
         {aba === 'evolucao' && <AbaEvolucao abrir={id => abrir({ t: 'evolucao', id })} />}
-        {aba === 'ajustes' && <AbaAjustes abrirCopia={() => abrir({ t: 'copia' })} abrirExercicios={() => abrir({ t: 'exercicios' })} />}
+        {aba === 'ajustes' && <AbaAjustes atualizacao={atualizacao} abrirCopia={() => abrir({ t: 'copia' })} abrirExercicios={() => abrir({ t: 'exercicios' })} />}
       </div>
       <nav className="base flex shrink-0 border-t border-linha bg-painel pt-1">
         {ABAS.map(([a, n, i]) => <button key={a} type="button" aria-current={a === aba ? 'page' : undefined} onClick={() => setAba(a)} className={`flex min-h-13 flex-1 flex-col items-center justify-center text-xs ${a === aba ? 'font-bold text-tinta' : 'text-suave'}`}><Icone n={i} />{n}</button>)}
