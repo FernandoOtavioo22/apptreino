@@ -1,7 +1,7 @@
-// Desenha os ícones (halter amarelo em fundo escuro) sem dependências.
+// Desenha os ícones (halter branco em azul-esmalte) sem dependências.
 import { deflateSync, crc32 } from 'node:zlib'
 import { writeFileSync } from 'node:fs'
-const FUNDO = [16, 18, 20], COR = [255, 200, 30]
+const FUNDO = [47, 79, 224], COR = [255, 255, 255]
 // x, y, largura, altura em fração do lado; dentro da área segura do "maskable".
 const PECAS = [[.34, .465, .32, .07], [.27, .30, .09, .40], [.64, .30, .09, .40], [.19, .375, .06, .25], [.75, .375, .06, .25]]
 const bloco = (tipo, d) => {

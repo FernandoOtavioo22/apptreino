@@ -1,37 +1,56 @@
 @import 'tailwindcss';
 
+@font-face {
+  font-family: 'Archivo'; font-style: normal; font-weight: 100 900; font-stretch: 62% 125%; font-display: swap;
+  src: url('@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2') format('woff2');
+}
+
+/* Azul-esmalte só no que está em ação: a série ativa e a área do polegar. O resto fica quieto. */
 :root {
-  --fundo: #101214; --painel: #1a1d21; --alto: #282d33; --linha: #353b43;
-  --texto: #f5f6f7; --suave: #a7afb9; --marca: #ffc81e; --sobre-marca: #14120a; --tinta-marca: #ffc81e;
-  --feito: #4ed08a; --perigo: #ff8176;
+  --fundo: #0d1122; --painel: #171d35; --alto: #262e4f; --linha: #303a5e;
+  --texto: #f3f5fc; --suave: #a9b2cf; --campo: #2f4fe0; --marca: #2f4fe0; --sobre-marca: #ffffff; --tinta-marca: #9aabff;
+  --feito: #4fdc9c; --perigo: #ff8b80;
   /* Regiões do corpo, em ordem fixa (validada para daltonismo nas duas superfícies). */
   --r1: #338ced; --r2: #e76624; --r3: #00a888; --r4: #d28e05; --r5: #e24d8b; --r6: #0aac23; --r7: #9887ef;
   color-scheme: dark;
 }
 :root[data-tema='claro'] {
-  --fundo: #f3f4f5; --painel: #ffffff; --alto: #e4e7ea; --linha: #c9ced4;
-  --texto: #131619; --suave: #515a64; --marca: #ffc81e; --sobre-marca: #14120a; --tinta-marca: #7a5500;
+  --fundo: #e9ecf6; --painel: #ffffff; --alto: #dde2f2; --linha: #c5ccdf;
+  --texto: #12172b; --suave: #4c5675; --campo: #2f4fe0; --marca: #2f4fe0; --sobre-marca: #ffffff; --tinta-marca: #2a46cf;
   --feito: #0c7a44; --perigo: #b3261e;
   --r1: #257de0; --r2: #f47230; --r3: #00b894; --r4: #f2a600; --r5: #ee7fac; --r6: #008a17; --r7: #6a4ce2;
   color-scheme: light;
 }
+/* Dentro do azul, os mesmos componentes trocam de papel: o botão principal fica branco. */
+.campo {
+  --painel: #2f4fe0; --alto: #2340bd; --linha: #6f86ee; --texto: #ffffff; --suave: #dbe1ff;
+  --marca: #ffffff; --sobre-marca: #1b2f9e; --tinta-marca: #ffffff; --perigo: #ffffff;
+  background: var(--campo); color: #ffffff;
+}
 @theme inline {
   --color-fundo: var(--fundo); --color-painel: var(--painel); --color-alto: var(--alto); --color-linha: var(--linha);
   --color-texto: var(--texto); --color-suave: var(--suave); --color-marca: var(--marca); --color-sobre: var(--sobre-marca);
-  --color-tinta: var(--tinta-marca); --color-feito: var(--feito); --color-perigo: var(--perigo);
+  --color-tinta: var(--tinta-marca); --color-feito: var(--feito); --color-perigo: var(--perigo); --color-campo: var(--campo);
 }
 html, body, #root { height: 100%; }
 body {
   margin: 0; background: var(--fundo); color: var(--texto); overflow: hidden; overscroll-behavior: none;
-  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
+  font-family: 'Archivo', system-ui, -apple-system, 'Segoe UI', sans-serif; font-weight: 450; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
+  -webkit-font-smoothing: antialiased; caret-color: var(--tinta-marca); scrollbar-color: var(--linha) transparent; scrollbar-width: thin;
 }
+::selection { background: var(--campo); color: #ffffff; }
 button, a, label { touch-action: manipulation; }
-button { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+button { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; transition: background-color 150ms ease-out, color 150ms ease-out, filter 100ms; }
 /* 16px ou mais: abaixo disso o Safari dá zoom ao focar. */
 input, select, textarea { font-size: 16px; }
-input.numero { font-size: 40px; }
+input.numero { font-size: 46px; }
 :focus-visible { outline: 3px solid var(--tinta-marca); outline-offset: 2px; }
 .n { font-variant-numeric: tabular-nums; }
+/* Letra larga, como os números gravados nas placas. */
+.placa { font-stretch: 116%; font-weight: 780; letter-spacing: -0.02em; line-height: 1.1; }
 .topo { padding-top: max(env(safe-area-inset-top), 10px); }
 .base { padding-bottom: max(env(safe-area-inset-bottom), 10px); }
 .lados { padding-left: max(env(safe-area-inset-left), 16px); padding-right: max(env(safe-area-inset-right), 16px); }
+@keyframes sobe { from { transform: translateY(24px); opacity: 0.4 } }
+.sobe { animation: sobe 220ms cubic-bezier(0.16, 1, 0.3, 1); }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }

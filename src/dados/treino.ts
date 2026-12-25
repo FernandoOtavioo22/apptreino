@@ -1,8 +1,8 @@
-import { db, novoId } from './db.ts'
+import { db, lerConfig, novoId } from './db.ts'
 import { dataLocal } from '../dominio/datas.ts'
 import { juntar } from '../dominio/formato.ts'
-import { recordes, sugerirCarga, valida, volumeSerie, type Recorde, type Sugestao } from '../dominio/calculos.ts'
-import type { Descanso, Exercicio, Faixa, Grupo, ItemRotina, Rotina, Serie, Sessao, TipoSerie } from '../dominio/tipos.ts'
+import { cargaLeve, proximaRotina, recordes, sugerirCarga, valida, volumeSerie, type Recorde, type Sugestao } from '../dominio/calculos.ts'
+import type { Config, Descanso, Exercicio, Faixa, Grupo, ItemRotina, Rotina, Serie, Sessao, TipoSerie } from '../dominio/tipos.ts'
 
 export type Desfazer = () => Promise<void>
 const tudo = [db.sessoes, db.series, db.exercicios, db.rotinas, db.estado]
@@ -25,14 +25,14 @@ export const ultimaVez = async (exercicioId: string, sessao: Sessao, soComReps =
 async function ultimasVezes(exercicioId: string, sessao: Sessao, n: number, soComReps = false): Promise<UltimaVez[]> {
   const feitas = (await db.series.where({ exercicioId }).toArray()).filter(s => s.concluida && s.sessaoId !== sessao.id && (!soComReps || s.reps !== null))
   const sessoes = (await db.sessoes.bulkGet([...new Set(feitas.map(s => s.sessaoId))]))
-    .filter((s): s is Sessao => !!s && s.status === 'concluida' && s.data <= sessao.data)
+    .filter((s): s is Sessao => !!s && s.status === 'concluida' && !s.leve && s.data <= sessao.data)
     .filter(s => s.data < sessao.data || s.inicio === null || sessao.inicio === null || s.inicio < sessao.inicio)
     .sort((a, b) => (chaveTempo(a) < chaveTempo(b) ? 1 : -1))
   return sessoes.slice(0, n).map(a => ({ data: a.data, series: feitas.filter(s => s.sessaoId === a.id).sort(porOrdem) }))
 }
 
 export async function sugestaoCarga(ex: Exercicio, sessao: Sessao, faixa: Faixa | undefined): Promise<Sugestao | null> {
-  return ex.tipoCarga === 'cardio' ? null : sugerirCarga((await ultimasVezes(ex.id, sessao, 2)).map(u => u.series), faixa, ex.incremento)
+  return ex.tipoCarga === 'cardio' || sessao.leve ? null : sugerirCarga((await ultimasVezes(ex.id, sessao, 2)).map(u => u.series), faixa, ex.incremento)
 }
 
 export const faixaDe = (min: number | null, max: number | null): Faixa | undefined => (min !== null && max !== null && min < max ? [min, max] : undefined)
@@ -59,7 +59,7 @@ async function montar(sessao: Sessao, exercicioId: string, n?: number, faixa?: P
   const meta = faixaDe(faixa?.repsMin ?? null, faixa?.repsMax ?? null) ?? trabalho.map(s => s.faixa ?? faixaDe(s.reps, s.repsMax)).find(Boolean)
   return modelos.map((m, i) => ({
     ...serieVazia(sessao.id, exercicioId, i),
-    ...(m ? { carga: m.carga, reps: m.reps, repsMax: m.repsMax, minutos: m.minutos, tipo: m.tipo } : { reps: faixa?.repsMin ?? null, repsMax: faixa?.repsMax ?? null }),
+    ...(m ? { carga: sessao.leve && m.tipo !== 'aquecimento' ? cargaLeve(m.carga, sessao.leve, ex.incremento) : m.carga, reps: m.reps, repsMax: m.repsMax, minutos: m.minutos, tipo: m.tipo } : { reps: faixa?.repsMin ?? null, repsMax: faixa?.repsMax ?? null }),
     ...(meta && m?.tipo !== 'aquecimento' && !m?.minutos && { reps: meta[0], repsMax: meta[1], faixa: meta }),
   }))
 }
@@ -68,14 +68,22 @@ async function montar(sessao: Sessao, exercicioId: string, n?: number, faixa?: P
 
 interface ItemInicial { exercicioId: string; series?: number; repsMin?: number | null; repsMax?: number | null }
 
-async function criar(nome: string, rotinaId: string | null, itens: ItemInicial[], dataPassada?: string): Promise<string> {
+export const FATOR_LEVE = 0.7
+export const naSemanaLeve = (c: Config, data: string) => !!c.semanaLeve && data >= c.semanaLeve.de && data <= c.semanaLeve.ate
+/** `leve` indefinido segue a semana leve, se houver. */
+async function fatorLeve(data: string, leve?: boolean): Promise<{ leve?: number }> {
+  const c = await lerConfig()
+  return leve ?? naSemanaLeve(c, data) ? { leve: c.fatorLeve ?? FATOR_LEVE } : {}
+}
+
+async function criar(nome: string, rotinaId: string | null, itens: ItemInicial[], dataPassada?: string, leve?: boolean): Promise<string> {
   return db.transaction('rw', tudo, async () => {
     if (await sessaoAberta()) throw new Error('Já existe um treino aberto')
     const existentes = new Set((await db.exercicios.bulkGet(itens.map(i => i.exercicioId))).filter(Boolean).map(e => e!.id))
     const validos = itens.filter(i => existentes.has(i.exercicioId))
     const sessao: Sessao = {
       id: novoId(), data: dataPassada ?? dataLocal(), inicio: dataPassada ? null : Date.now(), fim: null, criadaEm: Date.now(), nome, grupos: [], rotinaId,
-      exercicios: validos.map(i => i.exercicioId), observacao: '', status: 'andamento', origem: 'app',
+      exercicios: validos.map(i => i.exercicioId), observacao: '', status: 'andamento', origem: 'app', ...(await fatorLeve(dataPassada ?? dataLocal(), leve)),
     }
     await db.sessoes.add(sessao)
     let primeira: string | null = null
@@ -91,25 +99,25 @@ async function criar(nome: string, rotinaId: string | null, itens: ItemInicial[]
 
 export const iniciarVazio = (data?: string) => criar('Treino', null, [], data)
 
-export async function iniciarRotina(id: string, data?: string) {
+export async function iniciarRotina(id: string, data?: string, leve?: boolean) {
   const r = await db.rotinas.get(id)
   if (!r) throw new Error('Rotina não encontrada')
-  return criar(r.nome, r.id, r.itens, data)
+  return criar(r.nome, r.id, r.itens, data, leve)
 }
 
-export interface PreviaRotina { rotina: Rotina; itens: { ex: Exercicio; series: Serie[]; ultima: string | null; sugestao: Sugestao | null }[] }
+export interface PreviaRotina { rotina: Rotina; leve: boolean; itens: { ex: Exercicio; series: Serie[]; ultima: string | null; sugestao: Sugestao | null }[] }
 /** Mostra o que a rotina traria, com as mesmas cargas do início de verdade, sem gravar nada. */
-export async function previaRotina(id: string, data = dataLocal()): Promise<PreviaRotina | null> {
+export async function previaRotina(id: string, data = dataLocal(), leve?: boolean): Promise<PreviaRotina | null> {
   const rotina = await db.rotinas.get(id)
   if (!rotina) return null
-  const s: Sessao = { id: '', data, inicio: data === dataLocal() ? Date.now() : null, fim: null, criadaEm: Date.now(), nome: rotina.nome, grupos: [], rotinaId: id, exercicios: [], observacao: '', status: 'andamento', origem: 'app' }
+  const s: Sessao = { id: '', data, inicio: data === dataLocal() ? Date.now() : null, fim: null, criadaEm: Date.now(), nome: rotina.nome, grupos: [], rotinaId: id, exercicios: [], observacao: '', status: 'andamento', origem: 'app', ...(await fatorLeve(data, leve)) }
   const itens = await Promise.all(rotina.itens.map(async i => {
     const ex = await db.exercicios.get(i.exercicioId)
     if (!ex) return null
     const series = await montar(s, ex.id, i.series, i)
     return { ex, series, ultima: (await ultimaVez(ex.id, s))?.data ?? null, sugestao: await sugestaoCarga(ex, s, series.find(x => x.faixa)?.faixa) }
   }))
-  return { rotina, itens: itens.filter(i => i !== null) }
+  return { rotina, leve: !!s.leve, itens: itens.filter(i => i !== null) }
 }
 
 export async function itensDaSessao(id: string): Promise<ItemRotina[]> {
@@ -163,7 +171,7 @@ export async function concluirSerie(id: string, reps?: number): Promise<Recorde[
       const descansa = prox && ex.tipoCarga !== 'cardio' && ex.descansoSeg > 0
       await db.estado.put({ chave: 'descanso', valor: descansa ? { fim: Date.now() + ex.descansoSeg * 1000, duracao: ex.descansoSeg, avisado: false } : null })
     }
-    if (sessao.status !== 'andamento') return []
+    if (sessao.status !== 'andamento' || sessao.leve) return []
     const outras = (await db.series.where({ exercicioId: s.exercicioId }).toArray()).filter(x => x.id !== id && x.concluida)
     const antes = outras.filter(x => x.sessaoId !== s.sessaoId), anteriores = await sessoesAntes(antes, sessao)
     const historico = antes.filter(x => anteriores.has(x.sessaoId))
@@ -174,7 +182,7 @@ export async function concluirSerie(id: string, reps?: number): Promise<Recorde[
 /** Ids das sessões concluídas, entre as das séries dadas, que vieram antes desta. */
 async function sessoesAntes(series: Serie[], sessao: Sessao): Promise<Set<string>> {
   const l = await db.sessoes.bulkGet([...new Set(series.map(s => s.sessaoId))])
-  return new Set(l.filter(s => s && s.status === 'concluida' && chaveTempo(s) < chaveTempo(sessao)).map(s => s!.id))
+  return new Set(l.filter(s => s && s.status === 'concluida' && !s.leve && chaveTempo(s) < chaveTempo(sessao)).map(s => s!.id))
 }
 
 export async function reabrirSerie(id: string) {
@@ -196,6 +204,20 @@ export async function mudarCarga(id: string, carga: number | null) {
     const seguintes = (await seriesDe(s.sessaoId, s.exercicioId))
       .filter(x => x.ordem > s.ordem && !x.concluida && (x.tipo === 'aquecimento') === (s.tipo === 'aquecimento'))
     await db.series.bulkPut([s, ...seguintes].map(x => ({ ...x, carga })))
+  })
+}
+
+/** Liga ou desliga o treino leve no meio do caminho: refaz a carga só das séries que faltam. */
+export async function mudarLeve(sessaoId: string, leve: boolean) {
+  await db.transaction('rw', tudo, async () => {
+    const { leve: _, ...antes } = (await db.sessoes.get(sessaoId))!
+    const sessao: Sessao = { ...antes, ...(leve && { leve: (await lerConfig()).fatorLeve ?? FATOR_LEVE }) }
+    await db.sessoes.put(sessao)
+    for (const id of sessao.exercicios) {
+      const atuais = await seriesDe(sessaoId, id), novas = await montar(sessao, id, Math.max(1, atuais.filter(s => s.tipo !== 'aquecimento').length))
+      const cargas = novas.filter(s => s.tipo !== 'aquecimento')
+      await db.series.bulkPut(atuais.filter(s => s.tipo !== 'aquecimento').flatMap((s, i) => (s.concluida || !cargas[i] || cargas[i].carga === null ? [] : [{ ...s, carga: cargas[i].carga }])))
+    }
   })
 }
 
@@ -394,6 +416,17 @@ export interface Resumo {
   itens: { ex: Exercicio; series: Serie[]; recordes: Recorde[] }[]
   series: number
   volume: number
+  /** O treino anterior da mesma rotina, para comparar o volume. */
+  anterior: { data: string; volume: number } | null
+}
+
+async function treinoAnterior(sessao: Sessao): Promise<Resumo['anterior']> {
+  const igual = (s: Sessao) => (sessao.rotinaId ? s.rotinaId === sessao.rotinaId : s.nome === sessao.nome)
+  const a = (await sessoesRecentes()).find(s => s.id !== sessao.id && !s.leve && igual(s) && chaveTempo(s) < chaveTempo(sessao))
+  if (!a) return null
+  const exs = new Map((await db.exercicios.toArray()).map(e => [e.id, e]))
+  const volume = (await seriesDe(a.id)).reduce((n, s) => n + (exs.has(s.exercicioId) ? volumeSerie(s, exs.get(s.exercicioId)!) : 0), 0)
+  return volume > 0 ? { data: a.data, volume } : null
 }
 
 export async function resumo(sessaoId: string): Promise<Resumo | null> {
@@ -406,12 +439,13 @@ export async function resumo(sessaoId: string): Promise<Resumo | null> {
     if (!ex || !series.length) continue
     const outras = (await db.series.where({ exercicioId: id }).toArray()).filter(s => s.sessaoId !== sessaoId)
     const antes = await sessoesAntes(outras, sessao)
-    itens.push({ ex, series, recordes: recordes(outras.filter(s => antes.has(s.sessaoId)), series) })
+    itens.push({ ex, series, recordes: sessao.leve ? [] : recordes(outras.filter(s => antes.has(s.sessaoId)), series) })
   }
   return {
     sessao, itens,
     series: itens.reduce((n, i) => n + i.series.filter(valida).length, 0),
     volume: itens.reduce((n, i) => n + i.series.reduce((v, s) => v + volumeSerie(s, i.ex), 0), 0),
+    anterior: sessao.leve ? null : await treinoAnterior(sessao),
   }
 }
 
@@ -447,3 +481,9 @@ export async function rotinasComData(): Promise<RotinaComData[]> {
 
 export const sessoesRecentes = async () =>
   (await db.sessoes.where({ status: 'concluida' }).toArray()).sort((a, b) => (chaveTempo(a) < chaveTempo(b) ? 1 : -1))
+
+/** A rotina que costuma vir depois da última que fiz. */
+export async function rotinaDoDia(): Promise<string | null> {
+  const feitas = (await sessoesRecentes()).reverse().flatMap(s => (s.rotinaId ? [s.rotinaId] : []))
+  return proximaRotina(feitas, (await db.rotinas.toArray()).filter(r => r.itens.length).map(r => r.id))
+}

@@ -1,7 +1,7 @@
 {
   "name": "caderno-de-treino",
   "private": true,
-  "version": "1.1.1",
+  "version": "1.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,6 +12,7 @@
     "converter": "node --experimental-strip-types --no-warnings scripts/converter-notas.ts"
   },
   "dependencies": {
+    "@fontsource-variable/archivo": "^6.0.0",
     "dexie": "^4.4.7",
     "dexie-react-hooks": "^4.4.0",
     "react": "^19.3.1",

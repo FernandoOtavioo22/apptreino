@@ -49,7 +49,7 @@ function Conteudo({ inicial }: { inicial: Tela[] }) {
     if (!config) return
     document.documentElement.dataset.tema = config.tema
     localStorage.setItem('tema', config.tema)
-    document.querySelector('meta[name=theme-color]')?.setAttribute('content', config.tema === 'claro' ? '#f3f4f5' : '#101214')
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', config.tema === 'claro' ? '#e9ecf6' : '#0d1122')
   }, [config?.tema])
 
   useEffect(() => {
@@ -88,8 +88,8 @@ function Conteudo({ inicial }: { inicial: Tela[] }) {
         {aba === 'evolucao' && <AbaEvolucao abrir={id => abrir({ t: 'evolucao', id })} />}
         {aba === 'ajustes' && <AbaAjustes atualizacao={atualizacao} abrirCopia={() => abrir({ t: 'copia' })} abrirExercicios={() => abrir({ t: 'exercicios' })} />}
       </div>
-      <nav className="base flex shrink-0 border-t border-linha bg-painel pt-1">
-        {ABAS.map(([a, n, i]) => <button key={a} type="button" aria-current={a === aba ? 'page' : undefined} onClick={() => setAba(a)} className={`flex min-h-13 flex-1 flex-col items-center justify-center text-xs ${a === aba ? 'font-bold text-tinta' : 'text-suave'}`}><Icone n={i} />{n}</button>)}
+      <nav className="base flex shrink-0 bg-fundo pt-1">
+        {ABAS.map(([a, n, i]) => <button key={a} type="button" aria-current={a === aba ? 'page' : undefined} onClick={() => setAba(a)} className={`flex min-h-13 flex-1 flex-col items-center justify-center gap-0.5 text-xs ${a === aba ? 'font-bold text-tinta' : 'text-suave'}`}><Icone n={i} />{n}</button>)}
       </nav>
     </div>
   )

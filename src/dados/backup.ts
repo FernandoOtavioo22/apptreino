@@ -21,6 +21,8 @@ const numero: Regra = v => typeof v === 'number' && Number.isFinite(v) && v >= 0
 const ouNulo = (r: Regra): Regra => v => v === null || r(v)
 const opcional = (r: Regra): Regra => v => v === undefined || r(v)
 const faixa: Regra = v => Array.isArray(v) && v.length === 2 && v.every(numero) && v[0] < v[1]
+const fracao: Regra = v => typeof v === 'number' && v > 0 && v < 1
+const metas: Regra = v => typeof v === 'object' && v !== null && Object.entries(v).every(([g, n]) => um(...GRUPOS)(g) && numero(n))
 const lista = (r: Regra): Regra => v => Array.isArray(v) && v.every(r)
 const um = (...o: readonly string[]): Regra => v => typeof v === 'string' && o.includes(v)
 const dataValida: Regra = v => {
@@ -34,10 +36,10 @@ const objeto = (campos: Record<string, Regra>): Regra => v => typeof v === 'obje
 const REGRAS: Record<'exercicios' | 'rotinas' | 'sessoes' | 'series', [string, Regra]> = {
   exercicios: ['exercício', objeto({ id, nome: id, apelidos: lista(texto), grupo: um(...GRUPOS), secundarios: lista(um(...GRUPOS)), tipoCarga: um('barra', 'halter', 'maquina', 'corporal', 'cardio'), modoCarga: um('total', 'porLado', 'porHalter'), incremento: numero, descansoSeg: numero, seriesPadrao: numero, observacao: texto, arquivado: bool })],
   rotinas: ['rotina', objeto({ id, nome: texto, itens: lista(objeto({ exercicioId: id, series: numero, repsMin: ouNulo(numero), repsMax: ouNulo(numero) })) })],
-  sessoes: ['treino', objeto({ id, data: dataValida, inicio: ouNulo(numero), fim: ouNulo(numero), criadaEm: ouNulo(numero), nome: texto, grupos: lista(um(...GRUPOS)), rotinaId: ouNulo(texto), exercicios: lista(id), observacao: texto, status: um('andamento', 'concluida'), origem: um('app', 'importacao') })],
+  sessoes: ['treino', objeto({ id, data: dataValida, inicio: ouNulo(numero), fim: ouNulo(numero), criadaEm: ouNulo(numero), nome: texto, grupos: lista(um(...GRUPOS)), rotinaId: ouNulo(texto), exercicios: lista(id), observacao: texto, status: um('andamento', 'concluida'), origem: um('app', 'importacao'), leve: opcional(fracao) })],
   series: ['série', objeto({ id, sessaoId: id, exercicioId: id, ordem: numero, carga: ouNulo(numero), reps: ouNulo(numero), repsMax: ouNulo(numero), faixa: opcional(faixa), minutos: ouNulo(numero), tipo: um('normal', 'aquecimento', 'falha', 'drop'), concluida: bool, concluidaEm: ouNulo(numero), observacao: texto })],
 }
-const CONFIG = objeto({ tema: um('escuro', 'claro'), manterTela: bool, som: bool })
+const CONFIG = objeto({ tema: um('escuro', 'claro'), manterTela: bool, som: bool, metas: opcional(metas), semanaLeve: opcional(objeto({ de: dataValida, ate: dataValida })), fatorLeve: opcional(fracao) })
 
 /** Confere o arquivo inteiro antes de qualquer gravação. Lança erro com texto pronto para a tela. */
 export function lerBackup(conteudo: string): Backup {
@@ -90,14 +92,14 @@ export function calcularMescla(aqui: Conteudo, b: Conteudo): Conteudo {
 export function gerarCSV(c: Conteudo): string {
   const exs = new Map(c.exercicios.map(e => [e.id, e])), n = (v: number | null) => (v === null ? '' : String(v).replace('.', ','))
   const cel = (v: string) => (/[;"\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)
-  const linhas = [['data', 'treino', 'exercicio', 'grupo', 'serie', 'carga_kg', 'peso_anotado', 'repeticoes', 'repeticoes_max', 'minutos', 'tipo', 'concluida', 'observacao']]
+  const linhas = [['data', 'treino', 'exercicio', 'grupo', 'serie', 'carga_kg', 'peso_anotado', 'repeticoes', 'repeticoes_max', 'minutos', 'tipo', 'concluida', 'observacao', 'treino_leve']]
   for (const s of [...c.sessoes].sort((a, b) => a.data.localeCompare(b.data) || (a.inicio ?? 0) - (b.inicio ?? 0))) {
     const daSessao = c.series.filter(x => x.sessaoId === s.id)
     for (const id of s.exercicios) {
       const e = exs.get(id)
       daSessao.filter(x => x.exercicioId === id).sort((a, b) => a.ordem - b.ordem).forEach((x, i) => linhas.push([
         s.data, s.nome, e?.nome ?? id, e?.grupo ?? '', String(i + 1), n(x.carga), e?.modoCarga === 'porLado' ? 'cada lado' : e?.modoCarga === 'porHalter' ? 'cada halter' : 'total',
-        n(x.reps), n(x.repsMax), n(x.minutos), x.tipo, x.concluida ? 'sim' : 'não', x.observacao,
+        n(x.reps), n(x.repsMax), n(x.minutos), x.tipo, x.concluida ? 'sim' : 'não', x.observacao, s.leve ? 'sim' : '',
       ]))
     }
   }

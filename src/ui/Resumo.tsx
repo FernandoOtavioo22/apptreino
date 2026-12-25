@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../dados/db.ts'
 import * as t from '../dados/treino.ts'
-import { dataLonga } from '../dominio/datas.ts'
+import { dataCurta, dataLonga } from '../dominio/datas.ts'
 import { duracao, juntar, num, plural, resumoSeries, textoRecorde } from '../dominio/formato.ts'
 import { Botao, CAIXA, Campo, Folha, Tela, useAviso } from './base.tsx'
 
@@ -18,15 +18,18 @@ export function TelaResumo({ id, recem, voltar, editar, repetir }: { id: string;
   const sumiu = r === null
   useEffect(() => { if (sumiu) voltar() }, [sumiu]) // eslint-disable-line
   if (!r) return null
-  const { sessao } = r, recs = r.itens.flatMap(i => i.recordes.map(x => ({ ex: i.ex.nome, x })))
+  const { sessao } = r, recs = r.itens.flatMap(i => i.recordes)
   const dados: [string, string][] = [...(sessao.inicio && sessao.fim ? [['Duração', duracao(sessao.fim - sessao.inicio)] as [string, string]] : []), ['Séries', String(r.series)], ['Volume', `${num(Math.round(r.volume))} kg`]]
   return (
     <Tela titulo={recem ? 'Treino salvo' : sessao.nome} voltar={recem ? undefined : voltar}
       rodape={recem ? <Botao estilo="marca" className="min-h-16 w-full text-lg" onClick={voltar}>Pronto</Botao>
         : <div className="flex gap-2"><Botao className="min-h-16" onClick={editar}>Editar</Botao><Botao estilo="marca" className="min-h-16 flex-1 text-lg" onClick={repetir}>Repetir este treino</Botao></div>}>
       <p className="text-suave">{dataLonga(sessao.data)}{sessao.grupos.length > 0 && ` · ${juntar(sessao.grupos)}`}</p>
-      <dl className="my-4 flex justify-between gap-4">{dados.map(([a, b]) => <div key={a}><dt className="text-sm text-suave">{a}</dt><dd className="n text-2xl font-bold">{b}</dd></div>)}</dl>
-      {recs.length > 0 && <section className="mb-4 rounded-xl bg-painel p-4"><h2 className="font-bold text-tinta">{plural(recs.length, 'recorde', 'recordes')}</h2>{recs.map((x, i) => <p key={i} className="n mt-1"><span className="font-semibold">{x.ex}.</span> {textoRecorde(x.x)}</p>)}</section>}
+      <dl className="mt-5 flex justify-between gap-4">{dados.map(([a, b]) => <div key={a}><dt className="text-sm text-suave">{a}</dt><dd className="n placa text-2xl">{b}</dd></div>)}</dl>
+      <p className="n mt-2 mb-5 min-h-6">{sessao.leve ? <span className="text-suave">Treino leve, com {Math.round(sessao.leve * 100)}% da carga. Fora de recordes e comparações.</span> : r.anterior && (Math.round(r.volume - r.anterior.volume) === 0
+        ? <span className="text-suave">Mesmo volume de {dataCurta(r.anterior.data)}.</span>
+        : <><strong className={r.volume > r.anterior.volume ? 'text-feito' : ''}>{num(Math.abs(Math.round(r.volume - r.anterior.volume)))} kg a {r.volume > r.anterior.volume ? 'mais' : 'menos'}</strong> <span className="text-suave">que em {dataCurta(r.anterior.data)}, no último {sessao.nome}</span></>)}</p>
+      {recs.length > 0 && <section className="mb-4 rounded-xl bg-painel p-4"><h2 className="placa text-lg text-tinta">{plural(recs.length, 'recorde', 'recordes')}</h2><ul className="mt-1 divide-y divide-linha">{r.itens.filter(i => i.recordes.length).map(i => <li key={i.ex.id} className="n py-2"><span className="block font-semibold">{i.ex.nome}</span>{i.recordes.map((x, k) => <span key={k} className="block text-suave">{textoRecorde(x)}</span>)}</li>)}</ul></section>}
       {sessao.observacao && <p className="mb-4 whitespace-pre-line">{sessao.observacao}</p>}
       {r.itens.map(i => (
         <div key={i.ex.id} className="border-t border-linha py-3"><h3 className="font-semibold">{i.ex.nome}</h3><p className="n text-suave">{resumoSeries(i.series)}</p>{i.series.filter(s => s.observacao).map(s => <p key={s.id} className="text-sm text-suave">{s.observacao}</p>)}</div>

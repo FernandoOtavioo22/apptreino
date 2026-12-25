@@ -65,3 +65,24 @@ export function sugerirCarga(treinos: Serie[][], faixa: Faixa | undefined, incre
   const n = l[0].reps, antes = uteis(treinos[1])
   return n !== null && fez(l, n) && fez(antes, n) && antes.every(s => s.carga === de) ? r('repetiu', n) : null
 }
+
+/** Carga do treino leve, descendo em passos inteiros do exercício para cair num peso que existe na máquina. */
+export function cargaLeve(carga: number | null, fator: number, incremento: number): number | null {
+  if (carga === null || carga <= 0) return carga
+  if (incremento <= 0) return Math.round(carga * fator * 100) / 100
+  const passos = Math.max(1, Math.round((carga * (1 - fator)) / incremento)), nova = Math.round((carga - passos * incremento) * 100) / 100
+  return nova > 0 ? nova : carga
+}
+
+/**
+ * Próxima rotina: a que mais vezes veio depois da última feita, nas 30 anteriores.
+ * Sem repetição para se apoiar, a que está há mais tempo parada. Recebe as rotinas feitas, da mais antiga à mais nova.
+ */
+export function proximaRotina(feitas: string[], existentes: string[]): string | null {
+  const l = feitas.filter(r => existentes.includes(r)).slice(-31), ultima = l.at(-1)
+  if (!ultima) return existentes[0] ?? null
+  const n = new Map<string, number>()
+  l.forEach((r, i) => { if (i && l[i - 1] === ultima) n.set(r, (n.get(r) ?? 0) + 1) })
+  const quando = (r: string) => feitas.lastIndexOf(r)
+  return [...existentes].sort((a, b) => (n.get(b) ?? 0) - (n.get(a) ?? 0) || quando(a) - quando(b))[0]
+}

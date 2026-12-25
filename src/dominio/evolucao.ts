@@ -19,7 +19,7 @@ export function regioes(series: Serie[], exs: Map<string, Exercicio>): [Regiao, 
   return REGIOES.filter(r => n.has(r)).map(r => [r, n.get(r)!])
 }
 
-export interface Ponto { sessaoId: string; data: string; series: Serie[]; carga: number | null; rm: number | null; volume: number; reps: number | null; minutos: number | null }
+export interface Ponto { sessaoId: string; data: string; series: Serie[]; carga: number | null; rm: number | null; volume: number; reps: number | null; minutos: number | null; leve: boolean }
 
 /** Um ponto por treino, do mais antigo ao mais novo. */
 export function pontos(ex: Exercicio, series: Serie[], sessoes: Sessao[]): Ponto[] {
@@ -29,7 +29,7 @@ export function pontos(ex: Exercicio, series: Serie[], sessoes: Sessao[]): Ponto
     if (!l.length) return []
     const v = l.filter(valida)
     return [{
-      sessaoId: s.id, data: s.data, series: l, carga: max(v.map(x => x.carga)), rm: max(v.map(x => umRM(x.carga, x.reps))), volume: v.reduce((n, x) => n + volumeSerie(x, ex), 0),
+      sessaoId: s.id, data: s.data, leve: !!s.leve, series: l, carga: max(v.map(x => x.carga)), rm: max(v.map(x => umRM(x.carga, x.reps))), volume: v.reduce((n, x) => n + volumeSerie(x, ex), 0),
       reps: max(v.map(x => x.reps)), minutos: l.some(x => x.minutos !== null) ? l.reduce((n, x) => n + (x.minutos ?? 0), 0) : null,
     }]
   })
@@ -90,7 +90,7 @@ export function parados(exs: Exercicio[], sessoes: Sessao[], series: Serie[], ho
   const ses = new Map(sessoes.filter(s => s.status === 'concluida').map(s => [s.id, s])), porEx = new Map<string, Serie[]>()
   for (const s of series) if (ses.has(s.sessaoId)) (porEx.get(s.exercicioId) ?? porEx.set(s.exercicioId, []).get(s.exercicioId)!).push(s)
   return exs.flatMap(ex => {
-    const l = porEx.get(ex.id) ?? [], ps = pontos(ex, l, [...new Set(l.map(s => s.sessaoId))].map(i => ses.get(i)!)).filter(p => p.carga !== null)
+    const l = porEx.get(ex.id) ?? [], ps = pontos(ex, l, [...new Set(l.map(s => s.sessaoId))].map(i => ses.get(i)!)).filter(p => p.carga !== null && !p.leve)
     const u = ps.at(-1)
     if (!u || ex.arquivado || u.data < somarDias(hoje, -30)) return []
     let carga = -1, reps = 0, rm = 0, i = 0
@@ -103,4 +103,33 @@ export function parados(exs: Exercicio[], sessoes: Sessao[], series: Serie[], ho
     const treinos = ps.length - 1 - i
     return treinos >= 6 && ps[i].data <= somarDias(hoje, -42) ? [{ ex, carga: u.carga!, desde: ps[i].data, treinos }] : []
   }).sort((a, b) => a.desde.localeCompare(b.desde) || b.treinos - a.treinos)
+}
+
+export interface TotalMes { treinos: number; series: number; volume: number }
+export interface ResumoMes extends TotalMes { antes: TotalMes | null; ateDia: number | null; subiu: { ex: Exercicio; de: number; para: number }[]; recordes: number }
+/** O mês em andamento é comparado com os mesmos dias do mês anterior, para a conta ser justa. */
+export function resumoMes(mes: string, hoje: string, exs: Exercicio[], sessoes: Sessao[], series: Serie[]): ResumoMes {
+  const ex = new Map(exs.map(e => [e.id, e])), ses = new Map(sessoes.filter(s => s.status === 'concluida').map(s => [s.id, s]))
+  const ateDia = hoje.startsWith(mes) ? Number(hoje.slice(8)) : null, anterior = somarMeses(mes, -1)
+  const total = (dentro: (d: string) => boolean): TotalMes => {
+    const l = series.filter(s => { const x = ses.get(s.sessaoId); return x && dentro(x.data) && valida(s) })
+    return { treinos: [...ses.values()].filter(s => dentro(s.data)).length, series: l.length, volume: l.reduce((n, s) => n + (ex.has(s.exercicioId) ? volumeSerie(s, ex.get(s.exercicioId)!) : 0), 0) }
+  }
+  const antes = total(d => d.startsWith(anterior) && (ateDia === null || Number(d.slice(8)) <= ateDia))
+  const ate = new Map<string, Serie[]>(), no = new Map<string, Serie[]>()
+  for (const s of series) {
+    const x = ses.get(s.sessaoId)
+    if (!x || x.leve || x.data.slice(0, 7) > mes) continue
+    const m = x.data.startsWith(mes) ? no : ate
+    m.get(s.exercicioId)?.push(s) ?? m.set(s.exercicioId, [s])
+  }
+  const subiu: ResumoMes['subiu'] = []
+  let recordes = 0
+  for (const [id, l] of no) {
+    const a = marcas(ate.get(id) ?? []), n = marcas(l), e = ex.get(id)
+    if (!e || a.carga === null || n.carga === null) continue
+    if (n.carga > a.carga) subiu.push({ ex: e, de: a.carga, para: n.carga })
+    if (n.carga > a.carga || (n.rm !== null && a.rm !== null && n.rm > a.rm + 1e-9)) recordes++
+  }
+  return { ...total(d => d.startsWith(mes)), antes: antes.treinos ? antes : null, ateDia, subiu: subiu.sort((a, b) => b.para / b.de - a.para / a.de), recordes }
 }

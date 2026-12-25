@@ -41,6 +41,8 @@ export interface Sessao {
   observacao: string
   status: 'andamento' | 'concluida'
   origem: 'app' | 'importacao'
+  /** Treino leve: parte da carga normal usada (0,7 = 70%). Fica fora de recordes, sugestões e comparações. */
+  leve?: number
 }
 
 export type Faixa = [min: number, max: number]
@@ -64,4 +66,10 @@ export interface Serie {
 }
 
 export interface Descanso { fim: number; duracao: number; avisado: boolean }
-export interface Config { tema: 'escuro' | 'claro'; manterTela: boolean; som: boolean }
+export interface Config { tema: 'escuro' | 'claro'; manterTela: boolean; som: boolean
+  /** Séries por semana que quero em cada grupo. Sem o grupo, sem meta. */
+  metas?: Partial<Record<Grupo, number>>
+  semanaLeve?: { de: string; ate: string }
+  /** Quanto da carga fica no treino leve. */
+  fatorLeve?: number
+}

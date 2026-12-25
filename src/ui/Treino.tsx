@@ -5,7 +5,7 @@ import * as t from '../dados/treino.ts'
 import { dataCurta, dataLocal } from '../dominio/datas.ts'
 import { kg, plural, relogio, resumoSeries, sufixoCarga, textoRecorde, textoReps, textoSugestao } from '../dominio/formato.ts'
 import type { Exercicio, Faixa, Serie, Sessao, TipoSerie } from '../dominio/tipos.ts'
-import { Botao, BotaoIcone, CAIXA, Campo, CampoNumero, CampoTexto, Folha, Icone, Opcoes, Passo, useAviso } from './base.tsx'
+import { Botao, BotaoIcone, CAIXA, Campo, CampoNumero, CampoTexto, Chave, Folha, Icone, Opcoes, Passo, useAviso } from './base.tsx'
 import { BuscaExercicio, EditorExercicio } from './Exercicios.tsx'
 import { useAgora, useTelaLigada } from './dispositivo.ts'
 
@@ -18,10 +18,10 @@ export function BarraDescanso() {
   const r = t.restante(d, agora), acabou = r <= 0
   if (r < -600) return null
   return (
-    <div role="timer" aria-label="Descanso" className={`relative flex items-center gap-1 overflow-hidden px-4 py-1 ${acabou ? 'bg-feito text-fundo' : 'bg-alto'}`}>
-      {!acabou && <div className="absolute inset-y-0 left-0 bg-linha" style={{ width: `${Math.min(100, (r / d.duracao) * 100)}%` }} />}
+    <div role="timer" aria-label="Descanso" className={`relative flex items-center gap-1 overflow-hidden px-4 py-1 ${acabou ? 'bg-feito text-[#06281a]' : 'campo bg-alto!'}`}>
+      {!acabou && <div className="absolute inset-y-0 left-0 bg-campo" style={{ width: `${Math.min(100, (r / d.duracao) * 100)}%` }} />}
       <div className="relative flex min-w-0 flex-1 items-baseline gap-2">
-        {acabou ? <><strong className="text-xl">Descanso acabou</strong><span className="n text-sm">há {relogio(-r)}</span></> : <><strong className="n text-3xl">{relogio(Math.ceil(r))}</strong><span className="text-sm">descanso</span></>}
+        {acabou ? <><strong className="text-xl">Descanso acabou</strong><span className="n text-sm">há {relogio(-r)}</span></> : <><strong className="n placa text-3xl">{relogio(Math.ceil(r))}</strong><span className="text-sm">descanso</span></>}
       </div>
       {!acabou && <button type="button" className="n relative min-h-12 min-w-12 font-semibold" onClick={() => t.ajustarDescanso(-15)}>−15s</button>}
       <button type="button" className="n relative min-h-12 min-w-12 font-semibold" onClick={() => t.ajustarDescanso(15)}>+15s</button>
@@ -35,8 +35,8 @@ function Ajuste({ rotulo, valor, faixa, inteiro, aoMudar, passo }: { rotulo: str
     <div className="min-w-0 flex-1" role="group" aria-label={rotulo}>
       <div className="mb-0.5 text-center text-sm text-suave">{rotulo}</div>
       <div className="relative">
-        <CampoNumero key={faixa ?? 'exato'} rotulo={rotulo} valor={valor} aoMudar={aoMudar} inteiro={inteiro} className={`numero h-14 font-bold ${faixa ? 'text-transparent focus:text-texto' : ''} peer`} />
-        {faixa && <span aria-hidden className="n pointer-events-none absolute inset-0 flex items-center justify-center text-[40px] font-bold peer-focus:hidden">{faixa}</span>}
+        <CampoNumero key={faixa ?? 'exato'} rotulo={rotulo} valor={valor} aoMudar={aoMudar} inteiro={inteiro} className={`numero placa h-14 ${faixa ? 'text-transparent focus:text-texto' : ''} peer`} />
+        {faixa && <span aria-hidden className="n placa pointer-events-none absolute inset-0 flex items-center justify-center text-[46px] peer-focus:hidden">{faixa}</span>}
       </div>
       <div className="flex gap-2">
         <button type="button" aria-label={`Diminuir ${rotulo}`} onClick={() => passo(-1)} className="flex h-14 flex-1 items-center justify-center rounded-xl bg-alto active:brightness-125"><Icone n="menos" t={28} /></button>
@@ -62,9 +62,9 @@ function SubirCarga({ sessao, ex, series }: { sessao: Sessao; ex: Exercicio; ser
   const g = useLiveQuery(() => t.sugestaoCarga(ex, sessao, faixa), [ex, sessao.id, sessao.data, faixa?.join()])
   if (!g || !alvo || series.some(s => s.concluida && s.tipo !== 'aquecimento') || alvo.carga !== g.de) return null
   return (
-    <div className="my-2 flex items-center gap-3 rounded-xl border border-tinta py-2 pr-2 pl-3">
+    <div className="my-2 flex items-center gap-3 rounded-xl bg-alto py-2 pr-2 pl-3">
       <p className="min-w-0 flex-1"><strong className="block">Hora de subir a carga</strong><span className="n text-sm text-suave">{textoSugestao(g)}</span></p>
-      <Botao onClick={() => t.mudarCarga(alvo.id, g.para)}><span className="n">Usar {kg(g.para)}</span></Botao>
+      <Botao estilo="marca" onClick={() => t.mudarCarga(alvo.id, g.para)}><span className="n">Usar {kg(g.para)}</span></Botao>
     </div>
   )
 }
@@ -142,12 +142,13 @@ export function TelaTreino({ id, sair, terminou }: { id: string; sair: () => voi
       <header className="topo lados flex shrink-0 items-center gap-1 pb-1">
         <BotaoIcone icone="voltar" rotulo="Voltar sem terminar" onClick={() => (aoVivo ? sair() : pedirFim())} className="-ml-3" />
         <button type="button" onClick={() => setAberto({ q: 'treino' })} className="min-h-12 min-w-0 flex-1 text-left">
-          <span className="block truncate text-lg font-bold leading-tight">{sessao.nome}</span>
-          <span className="n block text-sm text-suave">{sessao.data === dataLocal() ? 'Hoje' : dataCurta(sessao.data)} · {s.length - pendentes.length} de {plural(s.length, 'série', 'séries')}</span>
+          <span className="placa block truncate text-lg">{sessao.nome}</span>
+          <span className="n block text-sm text-suave">{sessao.leve ? 'Leve · ' : ''}{sessao.data === dataLocal() ? 'Hoje' : dataCurta(sessao.data)} · {s.length - pendentes.length} de {plural(s.length, 'série', 'séries')}</span>
         </button>
         <Botao estilo="linha" onClick={pedirFim}>{aoVivo ? 'Terminar' : 'Salvar'}</Botao>
       </header>
 
+      <div className="lados flex shrink-0 gap-1 pt-1 pb-2" aria-hidden>{sessao.exercicios.map(e => { const l = s.filter(x => x.exercicioId === e), p = l.length ? l.filter(x => x.concluida).length / l.length : 0; return <span key={e} className="h-1.5 flex-1 overflow-hidden rounded-full bg-alto"><span className="block h-full bg-feito transition-[width] duration-200" style={{ width: `${p * 100}%` }} /></span> })}</div>
       <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4">
         {sessao.exercicios.map(eid => {
           const ex = exs.get(eid), l = s.filter(x => x.exercicioId === eid), feitas = l.filter(x => x.concluida).length
@@ -159,20 +160,20 @@ export function TelaTreino({ id, sair, terminou }: { id: string; sair: () => voi
             </button>
           )
           return (
-            <section key={eid} ref={alvo} className="lados scroll-mt-2 border-b border-linha bg-painel py-2">
+            <section key={eid} ref={alvo} className="lados scroll-mt-2 bg-painel py-3">
               <div className="flex items-center gap-1">
-                <h2 className="min-w-0 flex-1 text-xl font-bold leading-tight">{ex.nome}</h2>
+                <h2 className="min-w-0 placa flex-1 text-[22px]">{ex.nome}</h2>
                 <BotaoIcone icone="menu" rotulo={`Opções de ${ex.nome}`} onClick={() => setAberto({ q: 'menu', ex: eid })} className="-mr-3" />
               </div>
               <UltimaVez sessao={sessao} id={eid} />
               {aoVivo && <SubirCarga sessao={sessao} ex={ex} series={l} />}
               {ex.observacao && <p>{ex.observacao}</p>}
-              <ol className="mt-2">
+              <ol className="mt-3 space-y-0.5 overflow-hidden rounded-xl">
                 {l.map((x, i) => (
-                  <li key={x.id} className={`flex items-center rounded-xl ${x.id === ativa.id ? 'bg-alto' : ''}`}>
+                  <li key={x.id} className={`flex items-center rounded-md ${x.id === ativa.id ? 'campo' : 'bg-alto/60'}`}>
                     <button type="button" aria-current={x.id === ativa.id} onClick={() => t.ativar(x.id)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 pl-3 text-left">
-                      <span className="n w-5 text-suave">{i + 1}</span>
-                      <span className={`n min-w-0 flex-1 text-lg ${x.concluida ? '' : 'text-suave'} ${x.id === ativa.id ? 'font-bold text-texto' : ''}`}>{textoSerie(x)}{x.tipo !== 'normal' && <span className="ml-2 text-sm font-normal text-suave">{NOME_TIPO[x.tipo]}</span>}{x.observacao && <span className="block truncate text-sm font-normal text-suave">{x.observacao}</span>}</span>
+                      <span className={`n flex size-7 shrink-0 items-center justify-center rounded-full text-sm font-bold ${x.id === ativa.id ? 'bg-marca text-sobre' : 'text-suave'}`}>{i + 1}</span>
+                      <span className={`n min-w-0 flex-1 text-lg ${x.concluida ? '' : 'text-suave'} ${x.id === ativa.id ? 'placa text-texto' : 'font-semibold'}`}>{textoSerie(x)}{x.tipo !== 'normal' && <span className="ml-2 text-sm font-normal text-suave">{NOME_TIPO[x.tipo]}</span>}{x.observacao && <span className="block truncate text-sm font-normal text-suave">{x.observacao}</span>}</span>
                       {x.concluida && <span className="text-feito"><Icone n="ok" /></span>}
                     </button>
                     <BotaoIcone icone="menu" rotulo={`Opções da série ${i + 1}`} onClick={() => setAberto({ q: 'serie', id: x.id })} className="text-suave" />
@@ -190,7 +191,7 @@ export function TelaTreino({ id, sair, terminou }: { id: string; sair: () => voi
 
       {aoVivo && <BarraDescanso />}
       {ativa && exAtivo && (
-        <footer className="base lados shrink-0 border-t border-linha bg-painel pt-2">
+        <footer className="campo base lados shrink-0 pt-2">
           <div className="flex gap-4">
             {cardio
               ? <Ajuste rotulo="minutos" valor={ativa.minutos} aoMudar={n => t.mudarMinutos(ativa.id, n)} passo={x => t.mudarMinutos(ativa.id, ativa.minutos === null ? 20 : Math.max(1, ativa.minutos + x * exAtivo.incremento))} />
@@ -202,7 +203,7 @@ export function TelaTreino({ id, sair, terminou }: { id: string; sair: () => voi
           {!ativa.concluida && opcoes && <p className="mt-2 text-center text-sm text-suave">Série {doAtivo.indexOf(ativa) + 1} de {doAtivo.length}: toque em quantas você fez para concluir</p>}
           <div className={`flex gap-2 ${!ativa.concluida && opcoes ? 'mt-1 flex-wrap' : 'mt-3'}`}>
             {!ativa.concluida && opcoes
-              ? opcoes.map(n => <Botao key={n} estilo="marca" aria-label={`Concluir com ${n} repetições`} className={`n text-2xl ${opcoes.length > 5 ? 'min-h-14 min-w-[17%]' : 'min-h-18'} flex-1`} onClick={() => concluir(n)}>{n}</Botao>)
+              ? opcoes.map(n => <Botao key={n} estilo="marca" aria-label={`Concluir com ${n} repetições`} className={`n placa text-[28px] ${opcoes.length > 5 ? 'min-h-14 min-w-[17%]' : 'min-h-18'} flex-1`} onClick={() => concluir(n)}>{n}</Botao>)
               : !ativa.concluida
               ? <Botao estilo="marca" disabled={falta} className="min-h-18 w-full text-xl" onClick={() => concluir()}>{falta ? (cardio ? 'Informe os minutos' : 'Informe as repetições') : <><Icone n="ok" t={28} /> Concluir série {doAtivo.indexOf(ativa) + 1} de {doAtivo.length}</>}</Botao>
               : <>
@@ -213,7 +214,7 @@ export function TelaTreino({ id, sair, terminou }: { id: string; sair: () => voi
           </div>
         </footer>
       )}
-      {!ativa && <footer className="base lados shrink-0 pt-2"><Botao estilo="marca" className="min-h-18 w-full text-xl" onClick={() => setAberto({ q: 'buscar' })}>Adicionar exercício</Botao></footer>}
+      {!ativa && <footer className="campo base lados shrink-0 pt-3"><Botao estilo="marca" className="min-h-18 w-full text-xl" onClick={() => setAberto({ q: 'buscar' })}>Adicionar exercício</Botao></footer>}
 
       {noMenu && aberto?.q === 'menu' && (
         <Folha titulo={noMenu.nome} fechar={fechar}>
@@ -252,6 +253,7 @@ export function TelaTreino({ id, sair, terminou }: { id: string; sair: () => voi
             <CampoTexto rotulo="Nome" valor={sessao.nome} aoMudar={nome => nome && t.editarSessao(id, { nome })} />
             <Campo rotulo="Data"><input type="date" max={dataLocal()} value={sessao.data} className={CAIXA} onChange={e => { const d = e.target.value; if (d && d <= dataLocal()) void t.editarSessao(id, { data: d }) }} /></Campo>
             <CampoTexto rotulo="Observação" linhas={3} valor={sessao.observacao} aoMudar={observacao => t.editarSessao(id, { observacao })} />
+            {aoVivo && <Chave rotulo="Dia leve" detalhe="Reduz a carga das séries que faltam. Fica fora de recordes e comparações." ligada={!!sessao.leve} aoMudar={v => void t.mudarLeve(id, v)} />}
             {aoVivo && <Botao estilo="perigo" className="w-full" onClick={async () => { const d = await t.excluirSessao(id); avisar('Treino descartado', d); sair() }}>Descartar treino</Botao>}
           </div>
         </Folha>

@@ -16,7 +16,7 @@ export const Icone = ({ n, t = 24 }: { n: NomeIcone; t?: number }) => (
 // ---------- Botões ----------
 const ESTILO = {
   marca: 'bg-marca text-sobre font-bold active:brightness-90', alto: 'bg-alto text-texto font-semibold active:brightness-125',
-  linha: 'border border-linha text-texto font-semibold active:bg-alto', nu: 'text-texto active:bg-alto', perigo: 'border border-linha text-perigo font-semibold active:bg-alto',
+  linha: 'border-[1.5px] border-linha text-texto font-semibold active:bg-alto', nu: 'text-texto active:bg-alto', perigo: 'border border-linha text-perigo font-semibold active:bg-alto',
 }
 export function Botao({ estilo = 'alto', className = '', ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { estilo?: keyof typeof ESTILO }) {
   return <button type="button" {...p} className={`flex min-h-12 items-center justify-center gap-2 rounded-xl px-4 disabled:opacity-40 ${ESTILO[estilo]} ${className}`} />
@@ -62,13 +62,13 @@ export function Passo({ rotulo, texto, menos, mais }: { rotulo: string; texto: R
 export function Tela({ titulo, voltar, acao, rodape, children }: { titulo: ReactNode; voltar?: () => void; acao?: ReactNode; rodape?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex h-full flex-col">
-      <header className="topo lados flex min-h-14 shrink-0 items-center gap-1 pb-1">
+      <header className={`topo lados flex shrink-0 items-center gap-1 ${voltar ? 'min-h-14 pb-1' : 'min-h-18 pt-4 pb-2'}`}>
         {voltar && <BotaoIcone icone="voltar" rotulo="Voltar" onClick={voltar} className="-ml-3" />}
-        <h1 className="min-w-0 flex-1 truncate text-xl font-bold">{titulo}</h1>
+        <h1 className={`placa min-w-0 flex-1 truncate ${voltar ? 'text-xl' : 'text-[28px]'}`}>{titulo}</h1>
         {acao}
       </header>
       <main className="lados min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4">{children}</main>
-      {rodape && <footer className="base lados shrink-0 border-t border-linha bg-painel pt-3">{rodape}</footer>}
+      {rodape && <footer className="campo base lados shrink-0 pt-3">{rodape}</footer>}
     </div>
   )
 }
@@ -83,10 +83,10 @@ export function Folha({ titulo, fechar, children, rodape }: { titulo: string; fe
   }, []) // eslint-disable-line
   return (
     <div className="fixed inset-0 z-30 flex flex-col justify-end bg-black/60" onClick={fechar}>
-      <div ref={ref} tabIndex={-1} role="dialog" aria-modal aria-label={titulo} onClick={e => e.stopPropagation()} className="base lados flex max-h-[88%] flex-col rounded-t-2xl bg-painel pt-2 outline-none">
-        <div className="flex items-center"><h2 className="min-w-0 flex-1 truncate text-lg font-bold">{titulo}</h2><BotaoIcone icone="fechar" rotulo="Fechar" onClick={fechar} className="-mr-3" /></div>
+      <div ref={ref} tabIndex={-1} role="dialog" aria-modal aria-label={titulo} onClick={e => e.stopPropagation()} className="sobe base lados flex max-h-[88%] flex-col rounded-t-3xl bg-painel pt-3 outline-none">
+        <div className="flex items-center"><h2 className="min-w-0 flex-1 placa truncate text-xl">{titulo}</h2><BotaoIcone icone="fechar" rotulo="Fechar" onClick={fechar} className="-mr-3" /></div>
         <div className="min-h-0 overflow-y-auto overscroll-contain pb-2">{children}</div>
-        {rodape && <div className="shrink-0 border-t border-linha pt-3">{rodape}</div>}
+        {rodape && <div className="shrink-0 pt-3">{rodape}</div>}
       </div>
     </div>
   )
@@ -120,7 +120,7 @@ export function Chave({ rotulo, detalhe, ligada, aoMudar }: { rotulo: string; de
   return (
     <button type="button" role="switch" aria-checked={ligada} onClick={() => aoMudar(!ligada)} className="flex min-h-14 w-full items-center gap-3 py-2 text-left">
       <span className="flex-1"><span className="font-semibold">{rotulo}</span>{detalhe && <span className="block text-sm text-suave">{detalhe}</span>}</span>
-      <span className={`flex h-8 w-14 shrink-0 items-center rounded-full p-1 ${ligada ? 'justify-end bg-marca' : 'bg-alto'}`}><span className={`size-6 rounded-full ${ligada ? 'bg-sobre' : 'bg-suave'}`} /></span>
+      <span className={`flex h-8 w-14 shrink-0 items-center rounded-full p-1 ${ligada ? 'justify-end bg-marca' : 'bg-linha'}`}><span className={`size-6 rounded-full ${ligada ? 'bg-sobre' : 'bg-texto'}`} /></span>
     </button>
   )
 }
@@ -138,7 +138,7 @@ export function ProvedorAviso({ children }: { children: ReactNode }) {
       {a && (
         // No alto da tela, para nunca cobrir o botão de concluir.
         <div role="status" className="topo lados pointer-events-none fixed inset-x-0 top-0 z-40">
-          <div className="pointer-events-auto flex min-h-14 items-center gap-2 rounded-xl bg-texto pl-4 pr-1 text-fundo shadow-lg">
+          <div className="pointer-events-auto flex min-h-14 items-center gap-2 sobe rounded-xl bg-texto pl-4 pr-1 text-fundo shadow-lg">
             <span className="flex-1 py-2">{a.texto}</span>
             {a.desfazer && <button type="button" className="min-h-12 px-3 font-bold underline" onClick={() => { void a.desfazer!(); setA(null) }}>Desfazer</button>}
           </div>
