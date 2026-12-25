@@ -70,7 +70,7 @@ export function TelaCopia({ voltar }: { voltar: () => void }) {
           </dl>
           {p.rotinas > 0 && <Chave rotulo={`Incluir ${plural(p.rotinas, 'rotina', 'rotinas')}`} detalhe={lido.b.rotinas.map(r => r.nome).join('; ')} ligada={rotinas} aoMudar={setRotinas} />}
           <div className="mt-3 space-y-2">
-            <Botao estilo="marca" className="min-h-16 w-full text-lg" disabled={ocupado || !(p.treinos || p.exercicios || (rotinas && p.rotinas))} onClick={() => fazer(() => c.mesclar(lido.b, rotinas), p.treinos ? `${plural(p.treinos, 'treino importado', 'treinos importados')}` : 'Importação concluída')}>{p.treinos || p.exercicios || (rotinas && p.rotinas) ? 'Mesclar com o que está aqui' : 'Nada novo para importar'}</Botao>
+            <Botao estilo="marca" className="min-h-16 w-full text-lg" disabled={ocupado || !(p.treinos || p.exercicios || (rotinas && p.rotinas))} onClick={() => fazer(async () => { await c.mesclar(lido.b, rotinas); voltar() }, p.treinos ? `${plural(p.treinos, 'treino importado', 'treinos importados')}` : 'Importação concluída')}>{p.treinos || p.exercicios || (rotinas && p.rotinas) ? 'Mesclar com o que está aqui' : 'Nada novo para importar'}</Botao>
             <p className="text-sm text-suave">Só acrescenta o que falta. O que já está aqui não muda.</p>
             <Botao estilo="perigo" className="w-full" disabled={ocupado} onClick={() => setConfirmar('substituir')}>Substituir tudo pelo arquivo</Botao>
           </div>

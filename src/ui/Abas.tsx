@@ -41,13 +41,14 @@ export function AbaTreino({ abrirTreino, abrirRotina, abrirCopia, novaVersao, at
         <div className="space-y-3">
           {!instalado() && ehIOS() && <div className="rounded-xl bg-painel p-4"><p className="mb-2 font-bold">Instale antes de registrar</p><ComoInstalar /><p className="mt-2 text-sm text-suave">O Safari e o app instalado guardam dados separados. Importe seu histórico só depois de instalar.</p></div>}
           {novaVersao && <div className="flex items-center gap-3 rounded-xl bg-painel p-4"><span className="flex-1">Há uma versão nova.{aberta && ' Atualize depois de terminar o treino.'}</span>{!aberta && <Botao onClick={atualizar}>Atualizar</Botao>}</div>}
+          {!recentes.length && !rotinas.length && !aberta && (instalado() || !ehIOS()) && <div className="rounded-xl bg-painel p-4"><p className="font-bold">Traga seus treinos prontos</p><p className="mt-1 text-suave">O arquivo do histórico traz suas rotinas, com as últimas cargas e repetições já preenchidas.</p><Botao estilo="marca" className="mt-3 w-full" onClick={abrirCopia}>Importar meus treinos</Botao></div>}
           {d.copia.lembrar && !aberta && <div className="flex items-center gap-3 rounded-xl bg-painel p-4"><span className="flex-1">{d.copia.ultimo ? `Último backup ${haQuanto(dataLocal(new Date(d.copia.ultimo)))}.` : 'Você ainda não fez backup.'} {plural(d.copia.novos, 'treino novo', 'treinos novos')} sem cópia.</span><Botao onClick={abrirCopia}>Backup</Botao></div>}
           {passada && !aberta && <div className="flex items-center gap-3 rounded-xl border border-tinta p-3"><span className="flex-1">Registrando em <strong>{dataLonga(passada).toLowerCase()}</strong>. Escolha como começar.</span><Botao onClick={() => setData(null)}>Cancelar</Botao></div>}
           {aberta && <p className="text-suave">“{aberta.nome}”, de {dataCurta(aberta.data)}, está aberto. Termine-o para começar outro.</p>}
         </div>
         <section className="mt-auto pt-4">
           <div className="flex items-center justify-between"><h2 className="text-sm font-semibold text-suave">Minhas rotinas</h2><button type="button" onClick={novaRotina} className="min-h-12 px-2 font-semibold text-tinta">Nova rotina</button></div>
-          {!rotinas.length && <p className="pb-2 text-suave">Nenhuma ainda. Ao terminar um treino, você pode salvá-lo como rotina.</p>}
+          {!rotinas.length && <p className="pb-2 text-suave">Nenhuma ainda. Importe seu histórico ou salve um treino como rotina ao terminar.</p>}
           {rotinas.map(({ rotina: r, ultima }) => (
             <div key={r.id} className="mb-2 flex items-center rounded-xl bg-painel">
               <button type="button" disabled={!!aberta || !r.itens.length} onClick={() => comecar(() => t.iniciarRotina(r.id, passada))} className="min-h-18 min-w-0 flex-1 py-3 pl-4 text-left disabled:opacity-60">
