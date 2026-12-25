@@ -1,0 +1,10 @@
+/notas/
+/dados/
+*.zip
+*.csv
+backup-*.json
+historico-*.json
+node_modules/
+dist/
+/testes/
+.claude/

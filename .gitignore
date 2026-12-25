@@ -1,0 +1,15 @@
+# Dados pessoais: nunca vão para o repositório
+/notas/
+/dados/
+*.zip
+*.csv
+backup-*.json
+historico-*.json
+
+node_modules/
+dist/
+dev-dist/
+.vercel/
+*.log
+*.tsbuildinfo
+.env*

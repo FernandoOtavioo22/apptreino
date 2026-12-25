@@ -1,0 +1,93 @@
+import { useEffect, useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db, novoId, lerConfig, salvarConfig } from '../dados/db.ts'
+import { situacaoBackup } from '../dados/copia.ts'
+import * as t from '../dados/treino.ts'
+import { dataCurta, dataLocal, dataLonga, haQuanto, paraDate } from '../dominio/datas.ts'
+import { juntar, plural } from '../dominio/formato.ts'
+import type { Sessao } from '../dominio/tipos.ts'
+import { Botao, BotaoIcone, CAIXA, Campo, Chave, Folha, Icone, Opcoes, Tela, useAviso } from './base.tsx'
+import { ehIOS, instalado } from './dispositivo.ts'
+
+export function ComoInstalar() {
+  return <ol className="list-decimal space-y-1 pl-5"><li>No Safari, toque em Compartilhar (se não aparecer, toque antes em ⋯).</li><li>Escolha “Adicionar à Tela de Início”.</li><li>Abra pelo ícone novo e registre só por lá.</li></ol>
+}
+
+export const LinhaSessao = ({ s, tocar }: { s: Sessao; tocar: () => void }) => (
+  <button type="button" onClick={tocar} className="flex min-h-16 w-full items-center gap-3 border-b border-linha py-2 text-left">
+    <span className="n w-14 shrink-0 text-center"><span className="block text-xl font-bold leading-tight">{s.data.slice(8)}</span><span className="block text-sm text-suave">{paraDate(s.data).toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '')}</span></span>
+    <span className="min-w-0 flex-1"><span className="block truncate font-semibold">{s.nome}</span><span className="block truncate text-sm text-suave">{plural(s.exercicios.length, 'exercício', 'exercícios')}{s.grupos.length > 0 && ` · ${juntar(s.grupos)}`}</span></span>
+    <Icone n="seta" t={18} />
+  </button>
+)
+
+export function AbaTreino({ abrirTreino, abrirRotina, abrirCopia, novaVersao, atualizar }: { abrirCopia: () => void; abrirTreino: (id: string) => void; abrirRotina: (id: string) => void; novaVersao: boolean; atualizar: () => void }) {
+  const avisar = useAviso()
+  const d = useLiveQuery(async () => ({ aberta: await t.sessaoAberta(), rotinas: await t.rotinasComData(), recentes: (await t.sessoesRecentes()).slice(0, 30), copia: await situacaoBackup() }))
+  const [data, setData] = useState<string | null>(null), [folha, setFolha] = useState<null | 'repetir' | 'data'>(null)
+  if (!d) return null
+  const { aberta, rotinas, recentes } = d
+  const passada = data && data !== dataLocal() ? data : undefined
+  const comecar = async (f: () => Promise<string>) => { try { abrirTreino(await f()) } catch { avisar('Termine o treino aberto antes de começar outro.') } }
+  const novaRotina = async () => { const id = novoId(); await db.rotinas.add({ id, nome: 'Nova rotina', itens: [] }); abrirRotina(id) }
+  return (
+    <Tela titulo="Treino" rodape={aberta
+      ? <Botao estilo="marca" className="min-h-18 w-full text-xl" onClick={() => abrirTreino(aberta.id)}>Continuar treino</Botao>
+      : <div className="space-y-2">
+        <div className="flex gap-2"><Botao className="flex-1" disabled={!recentes.length} onClick={() => setFolha('repetir')}>Repetir um treino</Botao><Botao className="flex-1" onClick={() => setFolha('data')}>Data passada</Botao></div>
+        <Botao estilo="marca" className="min-h-18 w-full text-xl" onClick={() => comecar(() => t.iniciarVazio(passada))}>Começar treino vazio</Botao>
+      </div>}>
+      <div className="flex min-h-full flex-col">
+        <div className="space-y-3">
+          {!instalado() && ehIOS() && <div className="rounded-xl bg-painel p-4"><p className="mb-2 font-bold">Instale antes de registrar</p><ComoInstalar /><p className="mt-2 text-sm text-suave">O Safari e o app instalado guardam dados separados. Importe seu histórico só depois de instalar.</p></div>}
+          {novaVersao && <div className="flex items-center gap-3 rounded-xl bg-painel p-4"><span className="flex-1">Há uma versão nova.{aberta && ' Atualize depois de terminar o treino.'}</span>{!aberta && <Botao onClick={atualizar}>Atualizar</Botao>}</div>}
+          {d.copia.lembrar && !aberta && <div className="flex items-center gap-3 rounded-xl bg-painel p-4"><span className="flex-1">{d.copia.ultimo ? `Último backup ${haQuanto(dataLocal(new Date(d.copia.ultimo)))}.` : 'Você ainda não fez backup.'} {plural(d.copia.novos, 'treino novo', 'treinos novos')} sem cópia.</span><Botao onClick={abrirCopia}>Backup</Botao></div>}
+          {passada && !aberta && <div className="flex items-center gap-3 rounded-xl border border-tinta p-3"><span className="flex-1">Registrando em <strong>{dataLonga(passada).toLowerCase()}</strong>. Escolha como começar.</span><Botao onClick={() => setData(null)}>Cancelar</Botao></div>}
+          {aberta && <p className="text-suave">“{aberta.nome}”, de {dataCurta(aberta.data)}, está aberto. Termine-o para começar outro.</p>}
+        </div>
+        <section className="mt-auto pt-4">
+          <div className="flex items-center justify-between"><h2 className="text-sm font-semibold text-suave">Minhas rotinas</h2><button type="button" onClick={novaRotina} className="min-h-12 px-2 font-semibold text-tinta">Nova rotina</button></div>
+          {!rotinas.length && <p className="pb-2 text-suave">Nenhuma ainda. Ao terminar um treino, você pode salvá-lo como rotina.</p>}
+          {rotinas.map(({ rotina: r, ultima }) => (
+            <div key={r.id} className="mb-2 flex items-center rounded-xl bg-painel">
+              <button type="button" disabled={!!aberta || !r.itens.length} onClick={() => comecar(() => t.iniciarRotina(r.id, passada))} className="min-h-18 min-w-0 flex-1 py-3 pl-4 text-left disabled:opacity-60">
+                <span className="block truncate text-lg font-bold">{r.nome}</span>
+                <span className="n block truncate text-sm text-suave">{plural(r.itens.length, 'exercício', 'exercícios')} · {ultima ? `${dataCurta(ultima)}, ${haQuanto(ultima)}` : 'nunca feita'}</span>
+              </button>
+              <BotaoIcone icone="lapis" rotulo={`Editar ${r.nome}`} onClick={() => abrirRotina(r.id)} className="h-18 w-14 text-suave" />
+            </div>
+          ))}
+        </section>
+      </div>
+      {folha === 'repetir' && <Folha titulo="Repetir qual treino?" fechar={() => setFolha(null)}>{recentes.map(s => <LinhaSessao key={s.id} s={s} tocar={() => comecar(() => t.repetirSessao(s.id, passada))} />)}</Folha>}
+      {folha === 'data' && <Folha titulo="Registrar em data passada" fechar={() => setFolha(null)}>
+        <Campo rotulo="Dia do treino"><input type="date" max={dataLocal()} value={data ?? dataLocal()} onChange={e => setData(e.target.value && e.target.value <= dataLocal() ? e.target.value : null)} className={CAIXA} /></Campo>
+        <Botao estilo="marca" className="mt-4 min-h-16 w-full text-lg" onClick={() => setFolha(null)}>Escolher o treino</Botao>
+      </Folha>}
+    </Tela>
+  )
+}
+
+export function AbaAjustes({ abrirExercicios, abrirCopia }: { abrirExercicios: () => void; abrirCopia: () => void }) {
+  const c = useLiveQuery(lerConfig), copia = useLiveQuery(() => situacaoBackup())
+  const [guardado, setGuardado] = useState<boolean | null>(null)
+  useEffect(() => { void (async () => setGuardado((await navigator.storage?.persisted?.()) ?? false))() }, [])
+  if (!c) return null
+  return (
+    <Tela titulo="Ajustes">
+      <div className="divide-y divide-linha">
+        <button type="button" onClick={abrirCopia} className="flex min-h-16 w-full items-center text-left"><span className="flex-1"><span className="font-semibold">Backup e importação</span><span className="block text-sm text-suave">{copia?.ultimo ? `Último backup ${haQuanto(dataLocal(new Date(copia.ultimo)))}` : 'Nenhum backup ainda'}</span></span><Icone n="seta" t={18} /></button>
+        <button type="button" onClick={abrirExercicios} className="flex min-h-16 w-full items-center text-left"><span className="flex-1"><span className="font-semibold">Exercícios</span><span className="block text-sm text-suave">Apelidos, séries, descanso, incremento</span></span><Icone n="seta" t={18} /></button>
+        <Chave rotulo="Manter a tela ligada no treino" detalhe={'wakeLock' in navigator ? undefined : 'Este navegador não oferece esse recurso.'} ligada={c.manterTela} aoMudar={manterTela => salvarConfig({ manterTela })} />
+        <Chave rotulo="Som no fim do descanso" detalhe="Só toca com o app aberto e a tela ligada. O modo silencioso pode calar o som." ligada={c.som} aoMudar={som => salvarConfig({ som })} />
+        <div className="py-4"><Opcoes rotulo="Tema" valor={c.tema} opcoes={[['escuro', 'Escuro'], ['claro', 'Claro']] as const} aoMudar={tema => salvarConfig({ tema })} /></div>
+        <div className="py-4">
+          <p className="font-semibold">Armazenamento protegido: {guardado === null ? 'verificando' : guardado ? 'sim' : 'não'}</p>
+          <p className="text-sm text-suave">{guardado ? 'O sistema não apaga os dados sozinho para liberar espaço.' : 'O sistema pode apagar os dados se faltar espaço. Instalar na Tela de Início ajuda.'} Remover o app apaga tudo.</p>
+          {!guardado && guardado !== null && <Botao className="mt-3" onClick={async () => setGuardado((await navigator.storage?.persist?.()) ?? false)}>Pedir proteção</Botao>}
+        </div>
+        <div className="py-4"><p className="mb-2 font-semibold">{instalado() ? 'App instalado' : 'Instalar no iPhone'}</p>{!instalado() && <ComoInstalar />}<p className="mt-2 text-sm text-suave">Versão {__VERSAO__}. Os dados ficam só neste aparelho.</p></div>
+      </div>
+    </Tela>
+  )
+}

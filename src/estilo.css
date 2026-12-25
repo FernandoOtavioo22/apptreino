@@ -1,0 +1,37 @@
+@import 'tailwindcss';
+
+:root {
+  --fundo: #101214; --painel: #1a1d21; --alto: #282d33; --linha: #353b43;
+  --texto: #f5f6f7; --suave: #a7afb9; --marca: #ffc81e; --sobre-marca: #14120a; --tinta-marca: #ffc81e;
+  --feito: #4ed08a; --perigo: #ff8176;
+  /* Regiões do corpo, em ordem fixa (validada para daltonismo nas duas superfícies). */
+  --r1: #338ced; --r2: #e76624; --r3: #00a888; --r4: #d28e05; --r5: #e24d8b; --r6: #0aac23; --r7: #9887ef;
+  color-scheme: dark;
+}
+:root[data-tema='claro'] {
+  --fundo: #f3f4f5; --painel: #ffffff; --alto: #e4e7ea; --linha: #c9ced4;
+  --texto: #131619; --suave: #515a64; --marca: #ffc81e; --sobre-marca: #14120a; --tinta-marca: #7a5500;
+  --feito: #0c7a44; --perigo: #b3261e;
+  --r1: #257de0; --r2: #f47230; --r3: #00b894; --r4: #f2a600; --r5: #ee7fac; --r6: #008a17; --r7: #6a4ce2;
+  color-scheme: light;
+}
+@theme inline {
+  --color-fundo: var(--fundo); --color-painel: var(--painel); --color-alto: var(--alto); --color-linha: var(--linha);
+  --color-texto: var(--texto); --color-suave: var(--suave); --color-marca: var(--marca); --color-sobre: var(--sobre-marca);
+  --color-tinta: var(--tinta-marca); --color-feito: var(--feito); --color-perigo: var(--perigo);
+}
+html, body, #root { height: 100%; }
+body {
+  margin: 0; background: var(--fundo); color: var(--texto); overflow: hidden; overscroll-behavior: none;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
+}
+button, a, label { touch-action: manipulation; }
+button { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* 16px ou mais: abaixo disso o Safari dá zoom ao focar. */
+input, select, textarea { font-size: 16px; }
+input.numero { font-size: 40px; }
+:focus-visible { outline: 3px solid var(--tinta-marca); outline-offset: 2px; }
+.n { font-variant-numeric: tabular-nums; }
+.topo { padding-top: max(env(safe-area-inset-top), 10px); }
+.base { padding-bottom: max(env(safe-area-inset-bottom), 10px); }
+.lados { padding-left: max(env(safe-area-inset-left), 16px); padding-right: max(env(safe-area-inset-right), 16px); }

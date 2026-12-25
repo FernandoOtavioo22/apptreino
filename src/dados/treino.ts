@@ -1,0 +1,405 @@
+import { db, novoId } from './db.ts'
+import { dataLocal } from '../dominio/datas.ts'
+import { juntar } from '../dominio/formato.ts'
+import { recordes, valida, volumeSerie, type Recorde } from '../dominio/calculos.ts'
+import type { Descanso, Exercicio, Grupo, ItemRotina, Rotina, Serie, Sessao, TipoSerie } from '../dominio/tipos.ts'
+
+export type Desfazer = () => Promise<void>
+const tudo = [db.sessoes, db.series, db.exercicios, db.rotinas, db.estado]
+const porOrdem = (a: Serie, b: Serie) => a.ordem - b.ordem
+const chaveTempo = (s: Sessao) => `${s.data}|${String(s.inicio ?? 0).padStart(15, '0')}`
+
+export const seriesDe = async (sessaoId: string, exercicioId?: string) =>
+  (await db.series.where({ sessaoId }).toArray()).filter(s => !exercicioId || s.exercicioId === exercicioId).sort(porOrdem)
+
+export const sessaoAberta = () => db.sessoes.where({ status: 'andamento' }).first()
+
+// ---------- Última vez ----------
+
+export interface UltimaVez { data: string; series: Serie[] }
+
+/** Última sessão concluída com o exercício, em qualquer rotina, até a data da sessão informada. */
+export async function ultimaVez(exercicioId: string, sessao: Sessao, soComReps = false): Promise<UltimaVez | null> {
+  const feitas = (await db.series.where({ exercicioId }).toArray()).filter(s => s.concluida && s.sessaoId !== sessao.id && (!soComReps || s.reps !== null))
+  const sessoes = (await db.sessoes.bulkGet([...new Set(feitas.map(s => s.sessaoId))]))
+    .filter((s): s is Sessao => !!s && s.status === 'concluida' && s.data <= sessao.data)
+    .filter(s => s.data < sessao.data || s.inicio === null || sessao.inicio === null || s.inicio < sessao.inicio)
+    .sort((a, b) => (chaveTempo(a) < chaveTempo(b) ? 1 : -1))
+  const alvo = sessoes[0]
+  return alvo ? { data: alvo.data, series: feitas.filter(s => s.sessaoId === alvo.id).sort(porOrdem) } : null
+}
+
+const serieVazia = (sessaoId: string, exercicioId: string, ordem: number): Serie => ({
+  id: novoId(), sessaoId, exercicioId, ordem, carga: null, reps: null, repsMax: null, minutos: null,
+  tipo: 'normal', concluida: false, concluidaEm: null, observacao: '',
+})
+
+/** Copia carga e repetições da última vez. `n` conta só séries de trabalho; o aquecimento vem junto. */
+async function montar(sessao: Sessao, exercicioId: string, n?: number, faixa?: Pick<ItemRotina, 'repsMin' | 'repsMax'>): Promise<Serie[]> {
+  const ex = await db.exercicios.get(exercicioId)
+  if (!ex) return []
+  const ult = (await ultimaVez(exercicioId, sessao))?.series ?? []
+  let trabalho = ult.filter(s => s.tipo !== 'aquecimento')
+  // Última vez anotada sem repetições: sugere as da vez anterior que as tinha, mantendo a carga mais recente.
+  if (trabalho.some(s => s.reps === null && s.minutos === null)) {
+    const m = (await ultimaVez(exercicioId, sessao, true))?.series.find(s => s.tipo !== 'aquecimento')
+    if (m) trabalho = trabalho.map(s => (s.reps === null ? { ...s, reps: m.reps, repsMax: m.repsMax } : s))
+  }
+  const qtd = Math.max(1, n ?? (trabalho.length || ex.seriesPadrao))
+  const modelos: (Serie | undefined)[] = [...ult.filter(s => s.tipo === 'aquecimento'), ...Array.from({ length: qtd }, (_, i) => trabalho[i] ?? trabalho.at(-1))]
+  return modelos.map((m, i) => ({
+    ...serieVazia(sessao.id, exercicioId, i),
+    ...(m ? { carga: m.carga, reps: m.reps, repsMax: m.repsMax, minutos: m.minutos, tipo: m.tipo } : { reps: faixa?.repsMin ?? null, repsMax: faixa?.repsMax ?? null }),
+  }))
+}
+
+// ---------- Começar ----------
+
+interface ItemInicial { exercicioId: string; series?: number; repsMin?: number | null; repsMax?: number | null }
+
+async function criar(nome: string, rotinaId: string | null, itens: ItemInicial[], dataPassada?: string): Promise<string> {
+  return db.transaction('rw', tudo, async () => {
+    if (await sessaoAberta()) throw new Error('Já existe um treino aberto')
+    const existentes = new Set((await db.exercicios.bulkGet(itens.map(i => i.exercicioId))).filter(Boolean).map(e => e!.id))
+    const validos = itens.filter(i => existentes.has(i.exercicioId))
+    const sessao: Sessao = {
+      id: novoId(), data: dataPassada ?? dataLocal(), inicio: dataPassada ? null : Date.now(), fim: null, criadaEm: Date.now(), nome, grupos: [], rotinaId,
+      exercicios: validos.map(i => i.exercicioId), observacao: '', status: 'andamento', origem: 'app',
+    }
+    await db.sessoes.add(sessao)
+    let primeira: string | null = null
+    for (const i of validos) {
+      const s = await montar(sessao, i.exercicioId, i.series, { repsMin: i.repsMin ?? null, repsMax: i.repsMax ?? null })
+      await db.series.bulkAdd(s)
+      primeira ??= s[0]?.id ?? null
+    }
+    await db.estado.bulkPut([{ chave: 'ativa', valor: primeira }, { chave: 'descanso', valor: null }])
+    return sessao.id
+  })
+}
+
+export const iniciarVazio = (data?: string) => criar('Treino', null, [], data)
+
+export async function iniciarRotina(id: string, data?: string) {
+  const r = await db.rotinas.get(id)
+  if (!r) throw new Error('Rotina não encontrada')
+  return criar(r.nome, r.id, r.itens, data)
+}
+
+export async function itensDaSessao(id: string): Promise<ItemRotina[]> {
+  const s = await db.sessoes.get(id)
+  const series = (await seriesDe(id)).filter(x => x.concluida && x.tipo !== 'aquecimento')
+  return (s?.exercicios ?? [])
+    .map(exercicioId => ({ exercicioId, series: series.filter(x => x.exercicioId === exercicioId).length, repsMin: null, repsMax: null }))
+    .filter(i => i.series > 0)
+}
+
+export async function repetirSessao(id: string, data?: string) {
+  const s = await db.sessoes.get(id)
+  if (!s) throw new Error('Treino não encontrado')
+  return criar(s.nome, s.rotinaId, await itensDaSessao(id), data)
+}
+
+// ---------- Séries ----------
+
+/** Só há descanso num treino ao vivo: nem ao editar um antigo, nem ao registrar data passada. */
+const aoVivo = (s: Sessao) => s.status === 'andamento' && s.inicio !== null
+
+/** Próxima série pendente: no mesmo exercício e, depois, nos seguintes (voltando ao começo se preciso). */
+export function proximaPendente(sessao: Sessao, series: Serie[], atual?: Serie): Serie | undefined {
+  const pend = (ex: string) => series.filter(s => s.exercicioId === ex && !s.concluida).sort(porOrdem)
+  if (atual) {
+    const mesmas = pend(atual.exercicioId)
+    const prox = mesmas.find(s => s.ordem > atual.ordem) ?? mesmas[0]
+    if (prox) return prox
+  }
+  const i = atual ? sessao.exercicios.indexOf(atual.exercicioId) + 1 : 0
+  for (const ex of [...sessao.exercicios.slice(i), ...sessao.exercicios.slice(0, i)]) {
+    const p = pend(ex)[0]
+    if (p) return p
+  }
+}
+
+/** Conclui, escolhe a próxima, inicia o descanso e devolve os recordes batidos por esta série. */
+export async function concluirSerie(id: string): Promise<Recorde[]> {
+  return db.transaction('rw', tudo, async () => {
+    const s = await db.series.get(id)
+    if (!s || s.concluida) return []
+    const sessao = (await db.sessoes.get(s.sessaoId))!, ex = await db.exercicios.get(s.exercicioId)
+    await db.series.update(id, { concluida: true, concluidaEm: Date.now() })
+    const prox = proximaPendente(sessao, await seriesDe(s.sessaoId), { ...s, concluida: true })
+    await db.estado.put({ chave: 'ativa', valor: prox?.id ?? id })
+    if (aoVivo(sessao) && ex) {
+      const descansa = prox && ex.tipoCarga !== 'cardio' && ex.descansoSeg > 0
+      await db.estado.put({ chave: 'descanso', valor: descansa ? { fim: Date.now() + ex.descansoSeg * 1000, duracao: ex.descansoSeg, avisado: false } : null })
+    }
+    if (sessao.status !== 'andamento') return []
+    const outras = (await db.series.where({ exercicioId: s.exercicioId }).toArray()).filter(x => x.id !== id && x.concluida)
+    const antes = outras.filter(x => x.sessaoId !== s.sessaoId), anteriores = await sessoesAntes(antes, sessao)
+    const historico = antes.filter(x => anteriores.has(x.sessaoId))
+    return historico.length ? recordes([...historico, ...outras.filter(x => x.sessaoId === s.sessaoId)], [{ ...s, concluida: true }]) : []
+  })
+}
+
+/** Ids das sessões concluídas, entre as das séries dadas, que vieram antes desta. */
+async function sessoesAntes(series: Serie[], sessao: Sessao): Promise<Set<string>> {
+  const l = await db.sessoes.bulkGet([...new Set(series.map(s => s.sessaoId))])
+  return new Set(l.filter(s => s && s.status === 'concluida' && chaveTempo(s) < chaveTempo(sessao)).map(s => s!.id))
+}
+
+export async function reabrirSerie(id: string) {
+  await db.transaction('rw', tudo, async () => {
+    await db.series.update(id, { concluida: false, concluidaEm: null })
+    await db.estado.bulkPut([{ chave: 'ativa', valor: id }, { chave: 'descanso', valor: null }])
+  })
+}
+
+export const ativar = (serieId: string) => db.estado.put({ chave: 'ativa', valor: serieId })
+
+/** A carga nova vale também para as próximas séries pendentes do mesmo tipo (aquecimento não altera as de trabalho). */
+export async function mudarCarga(id: string, carga: number | null) {
+  await db.transaction('rw', db.series, async () => {
+    const s = await db.series.get(id)
+    if (!s) return
+    const seguintes = (await seriesDe(s.sessaoId, s.exercicioId))
+      .filter(x => x.ordem > s.ordem && !x.concluida && (x.tipo === 'aquecimento') === (s.tipo === 'aquecimento'))
+    await db.series.bulkPut([s, ...seguintes].map(x => ({ ...x, carga })))
+  })
+}
+
+/** Repetições mudam só nesta série; as seguintes herdam apenas se ainda estiverem vazias. */
+export async function mudarReps(id: string, reps: number | null) {
+  await db.transaction('rw', db.series, async () => {
+    const s = await db.series.get(id)
+    if (!s) return
+    const vazias = (await seriesDe(s.sessaoId, s.exercicioId)).filter(x => x.ordem > s.ordem && !x.concluida && x.reps === null)
+    await db.series.bulkPut([s, ...vazias].map(x => ({ ...x, reps, repsMax: null })))
+  })
+}
+
+/** − e + a partir de uma faixa vão para as pontas dela: "6–8" vira 6 ou 8. */
+export function passoReps(s: Pick<Serie, 'reps' | 'repsMax'>, sinal: 1 | -1): number {
+  if (s.reps === null) return 10
+  if (s.repsMax !== null && s.repsMax !== s.reps) return sinal > 0 ? s.repsMax : s.reps
+  return Math.max(1, s.reps + sinal)
+}
+export function passoCarga(carga: number | null, incremento: number, sinal: 1 | -1): number | null {
+  if (carga === null) return sinal > 0 ? incremento : null
+  return Math.max(0, Math.round((carga + sinal * incremento) * 100) / 100)
+}
+
+export const mudarMinutos = (id: string, minutos: number | null) => db.series.update(id, { minutos })
+export const mudarTipo = (id: string, tipo: TipoSerie) => db.series.update(id, { tipo })
+export const anotarSerie = (id: string, observacao: string) => db.series.update(id, { observacao })
+
+export async function adicionarSerie(sessaoId: string, exercicioId: string) {
+  await db.transaction('rw', tudo, async () => {
+    const series = await seriesDe(sessaoId, exercicioId), u = series.at(-1)
+    const nova = { ...serieVazia(sessaoId, exercicioId, (u?.ordem ?? -1) + 1), ...(u && { carga: u.carga, reps: u.reps, repsMax: u.repsMax, minutos: u.minutos, tipo: u.tipo }) }
+    await db.series.add(nova)
+    const a = await db.estado.get('ativa'), atual = a?.chave === 'ativa' && a.valor ? await db.series.get(a.valor) : undefined
+    if (!atual || atual.concluida) await ativar(nova.id)
+  })
+}
+
+async function reposicionarAtiva(sessaoId: string, perto?: Serie) {
+  const sessao = await db.sessoes.get(sessaoId)
+  if (!sessao) return
+  const series = await seriesDe(sessaoId), a = await db.estado.get('ativa')
+  if (a?.chave === 'ativa' && series.some(s => s.id === a.valor)) return
+  await db.estado.put({ chave: 'ativa', valor: (proximaPendente(sessao, series, perto) ?? series.at(-1))?.id ?? null })
+}
+
+export async function excluirSerie(id: string): Promise<Desfazer> {
+  const s = await db.series.get(id), antes = await db.estado.get('ativa')
+  if (!s) return async () => {}
+  await db.transaction('rw', tudo, async () => { await db.series.delete(id); await reposicionarAtiva(s.sessaoId, s) })
+  return async () => { await db.series.put(s); if (antes) await db.estado.put(antes) }
+}
+
+/** Tira a última série ainda não feita; séries concluídas só saem pela exclusão. */
+export async function tirarSerie(sessaoId: string, exercicioId: string) {
+  const u = (await seriesDe(sessaoId, exercicioId)).filter(s => !s.concluida).at(-1)
+  return u ? excluirSerie(u.id) : null
+}
+
+// ---------- Exercícios do treino ----------
+
+export async function adicionarExercicio(sessaoId: string, exercicioId: string) {
+  await db.transaction('rw', tudo, async () => {
+    const s = (await db.sessoes.get(sessaoId))!
+    let series = await seriesDe(sessaoId, exercicioId)
+    if (!s.exercicios.includes(exercicioId)) {
+      series = await montar(s, exercicioId)
+      await db.sessoes.update(sessaoId, { exercicios: [...s.exercicios, exercicioId] })
+      await db.series.bulkAdd(series)
+    }
+    const alvo = series.find(x => !x.concluida) ?? series.at(-1)
+    if (alvo) await ativar(alvo.id)
+  })
+}
+
+export async function removerExercicio(sessaoId: string, exercicioId: string): Promise<Desfazer> {
+  const s = (await db.sessoes.get(sessaoId))!, series = await seriesDe(sessaoId, exercicioId), pos = s.exercicios.indexOf(exercicioId), antes = await db.estado.get('ativa')
+  await db.transaction('rw', tudo, async () => {
+    await db.sessoes.update(sessaoId, { exercicios: s.exercicios.filter(e => e !== exercicioId) })
+    await db.series.bulkDelete(series.map(x => x.id))
+    await reposicionarAtiva(sessaoId)
+  })
+  return () => db.transaction('rw', tudo, async () => {
+    const agora = await db.sessoes.get(sessaoId)
+    if (!agora || agora.exercicios.includes(exercicioId)) return
+    await db.sessoes.update(sessaoId, { exercicios: agora.exercicios.toSpliced(pos, 0, exercicioId) })
+    await db.series.bulkPut(series)
+    if (antes) await db.estado.put(antes)
+  })
+}
+
+export async function moverExercicio(sessaoId: string, exercicioId: string, sinal: 1 | -1) {
+  await db.transaction('rw', db.sessoes, async () => {
+    const s = (await db.sessoes.get(sessaoId))!, l = [...s.exercicios], i = l.indexOf(exercicioId), j = i + sinal
+    if (i < 0 || j < 0 || j >= l.length) return
+    ;[l[i], l[j]] = [l[j], l[i]]
+    await db.sessoes.update(sessaoId, { exercicios: l })
+  })
+}
+
+/** Troca as séries pendentes pelo exercício novo. O que já foi feito no antigo continua registrado. */
+export async function trocarExercicio(sessaoId: string, de: string, para: string) {
+  await db.transaction('rw', tudo, async () => {
+    const s = (await db.sessoes.get(sessaoId))!
+    if (de === para || s.exercicios.includes(para)) return
+    const antigas = await seriesDe(sessaoId, de), pendentes = antigas.filter(x => !x.concluida)
+    const novas = await montar(s, para, pendentes.filter(x => x.tipo !== 'aquecimento').length || undefined)
+    await db.series.bulkDelete(pendentes.map(x => x.id))
+    await db.series.bulkAdd(novas)
+    const manter = antigas.length > pendentes.length
+    await db.sessoes.update(sessaoId, { exercicios: s.exercicios.flatMap(e => (e === de ? (manter ? [de, para] : [para]) : [e])) })
+    if (novas[0]) await ativar(novas[0].id)
+  })
+}
+
+// ---------- Terminar, editar, excluir ----------
+
+/** Remove o que não foi feito e recalcula os grupos. Usado ao terminar e ao sair da edição de um treino antigo. */
+async function limpar(sessaoId: string): Promise<Serie[]> {
+  const s = (await db.sessoes.get(sessaoId))!, series = await seriesDe(sessaoId), feitas = series.filter(x => x.concluida)
+  await db.series.bulkDelete(series.filter(x => !x.concluida).map(x => x.id))
+  const exercicios = s.exercicios.filter(e => feitas.some(x => x.exercicioId === e))
+  const grupos = [...new Set((await db.exercicios.bulkGet(exercicios)).filter(Boolean).map(e => e!.grupo))] as Grupo[]
+  await db.sessoes.update(sessaoId, { exercicios, grupos })
+  return feitas
+}
+
+export async function terminar(sessaoId: string) {
+  await db.transaction('rw', tudo, async () => {
+    const s = (await db.sessoes.get(sessaoId))!, feitas = await limpar(sessaoId), grupos = (await db.sessoes.get(sessaoId))!.grupos
+    // Esqueceu de terminar? Vale a hora da última série, não a de agora.
+    const ultima = Math.max(0, ...feitas.map(x => x.concluidaEm ?? 0)), agora = Date.now()
+    const fim = s.inicio === null ? null : ultima && agora - ultima > 30 * 60_000 ? ultima : agora
+    await db.sessoes.update(sessaoId, { status: 'concluida', fim, ...(s.nome === 'Treino' && grupos.length ? { nome: juntar(grupos) } : {}) })
+    await db.estado.bulkPut([{ chave: 'ativa', valor: null }, { chave: 'descanso', valor: null }])
+  })
+}
+
+export const concluirEdicao = (sessaoId: string) => db.transaction('rw', tudo, async () => { await limpar(sessaoId) })
+
+export async function excluirSessao(id: string): Promise<Desfazer> {
+  const s = await db.sessoes.get(id), series = await seriesDe(id)
+  if (!s) return async () => {}
+  await db.transaction('rw', tudo, async () => {
+    await db.sessoes.delete(id)
+    await db.series.bulkDelete(series.map(x => x.id))
+    if (s.status === 'andamento') await db.estado.bulkPut([{ chave: 'ativa', valor: null }, { chave: 'descanso', valor: null }])
+  })
+  return () => db.transaction('rw', tudo, async () => {
+    if (s.status === 'andamento' && (await sessaoAberta())) return
+    await db.sessoes.put(s)
+    await db.series.bulkPut(series)
+  })
+}
+
+export const editarSessao = (id: string, p: Partial<Pick<Sessao, 'data' | 'nome' | 'observacao'>>) => db.sessoes.update(id, p)
+
+// ---------- Descanso ----------
+
+export const restante = (d: Descanso, agora = Date.now()) => (d.fim - agora) / 1000
+
+export async function ajustarDescanso(seg: number) {
+  await db.transaction('rw', db.estado, async () => {
+    const e = await db.estado.get('descanso')
+    if (e?.chave !== 'descanso' || !e.valor) return
+    const fim = Math.max(Date.now(), e.valor.fim) + seg * 1000
+    await db.estado.put({ chave: 'descanso', valor: fim <= Date.now() ? null : { fim, duracao: Math.max(e.valor.duracao, (fim - Date.now()) / 1000), avisado: false } })
+  })
+}
+export const pularDescanso = () => db.estado.put({ chave: 'descanso', valor: null })
+
+/** Marca o aviso como dado e diz se cabia a esta chamada avisar (evita tocar duas vezes). */
+export const marcarAvisado = () => db.transaction('rw', db.estado, async () => {
+  const e = await db.estado.get('descanso')
+  if (e?.chave !== 'descanso' || !e.valor || e.valor.avisado || e.valor.fim > Date.now()) return false
+  await db.estado.put({ chave: 'descanso', valor: { ...e.valor, avisado: true } })
+  return true
+})
+
+// ---------- Resumo e rotinas ----------
+
+export interface Resumo {
+  sessao: Sessao
+  itens: { ex: Exercicio; series: Serie[]; recordes: Recorde[] }[]
+  series: number
+  volume: number
+}
+
+export async function resumo(sessaoId: string): Promise<Resumo | null> {
+  const sessao = await db.sessoes.get(sessaoId)
+  if (!sessao) return null
+  const feitas = (await seriesDe(sessaoId)).filter(s => s.concluida)
+  const itens: Resumo['itens'] = []
+  for (const id of sessao.exercicios) {
+    const ex = await db.exercicios.get(id), series = feitas.filter(s => s.exercicioId === id)
+    if (!ex || !series.length) continue
+    const outras = (await db.series.where({ exercicioId: id }).toArray()).filter(s => s.sessaoId !== sessaoId)
+    const antes = await sessoesAntes(outras, sessao)
+    itens.push({ ex, series, recordes: recordes(outras.filter(s => antes.has(s.sessaoId)), series) })
+  }
+  return {
+    sessao, itens,
+    series: itens.reduce((n, i) => n + i.series.filter(valida).length, 0),
+    volume: itens.reduce((n, i) => n + i.series.reduce((v, s) => v + volumeSerie(s, i.ex), 0), 0),
+  }
+}
+
+export async function salvarComoRotina(sessaoId: string, nome: string): Promise<string> {
+  const r: Rotina = { id: novoId(), nome, itens: await itensDaSessao(sessaoId) }
+  await db.transaction('rw', db.rotinas, db.sessoes, async () => {
+    await db.rotinas.add(r)
+    await db.sessoes.update(sessaoId, { rotinaId: r.id, nome })
+  })
+  return r.id
+}
+
+/** Leva a lista e o número de séries do treino para a rotina, mantendo as faixas de repetições já definidas. */
+export async function atualizarRotina(rotinaId: string, sessaoId: string) {
+  const r = await db.rotinas.get(rotinaId)
+  if (!r) return
+  const itens = (await itensDaSessao(sessaoId)).map(i => {
+    const a = r.itens.find(x => x.exercicioId === i.exercicioId)
+    return a ? { ...i, repsMin: a.repsMin, repsMax: a.repsMax } : i
+  })
+  await db.rotinas.update(rotinaId, { itens })
+}
+
+export interface RotinaComData { rotina: Rotina; ultima: string | null }
+export async function rotinasComData(): Promise<RotinaComData[]> {
+  const ultima = new Map<string, string>()
+  for (const s of await db.sessoes.where({ status: 'concluida' }).toArray())
+    if (s.rotinaId && s.data > (ultima.get(s.rotinaId) ?? '')) ultima.set(s.rotinaId, s.data)
+  // A que está há mais tempo sem fazer vem por último na lista, perto do polegar.
+  return (await db.rotinas.toArray()).map(rotina => ({ rotina, ultima: ultima.get(rotina.id) ?? null }))
+    .sort((a, b) => (b.ultima ?? '').localeCompare(a.ultima ?? '') || a.rotina.nome.localeCompare(b.rotina.nome, 'pt-BR'))
+}
+
+export const sessoesRecentes = async () =>
+  (await db.sessoes.where({ status: 'concluida' }).toArray()).sort((a, b) => (chaveTempo(a) < chaveTempo(b) ? 1 : -1))
