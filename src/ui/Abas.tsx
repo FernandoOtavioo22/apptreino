@@ -4,7 +4,7 @@ import { db, novoId, lerConfig, salvarConfig } from '../dados/db.ts'
 import { situacaoBackup } from '../dados/copia.ts'
 import * as t from '../dados/treino.ts'
 import { dataCurta, dataLocal, dataLonga, haQuanto, paraDate } from '../dominio/datas.ts'
-import { juntar, plural, resumoSeries } from '../dominio/formato.ts'
+import { juntar, num, plural, resumoSeries } from '../dominio/formato.ts'
 import type { Sessao } from '../dominio/tipos.ts'
 import { Botao, BotaoIcone, CAIXA, Campo, Chave, Folha, Icone, Opcoes, Tela, useAviso } from './base.tsx'
 import { ehIOS, instalado } from './dispositivo.ts'
@@ -29,7 +29,7 @@ function VerRotina({ id, data, aberta, fechar, comecar, editar }: { id: string; 
     <Folha titulo={p.rotina.nome} fechar={fechar} rodape={<div className="flex gap-2"><Botao className="min-h-16 px-5" onClick={editar}>Editar</Botao><Botao estilo="marca" className="min-h-16 flex-1 text-lg" disabled={aberta || !p.itens.length} onClick={comecar}>Começar treino</Botao></div>}>
       {aberta && <p className="pb-2 text-suave">Há um treino aberto. Termine-o ou descarte-o para começar este.</p>}
       {!p.itens.length && <p className="py-4 text-suave">Esta rotina ainda não tem exercícios.</p>}
-      <ul className="divide-y divide-linha">{p.itens.map(({ ex, series, ultima }) => <li key={ex.id} className="py-2.5"><span className="flex justify-between gap-3"><span className="font-semibold">{ex.nome}</span><span className="n shrink-0 text-sm text-suave">{ultima ? dataCurta(ultima) : 'nunca feito'}</span></span><span className="n block text-suave">{ultima ? resumoSeries(series.filter(s => s.tipo !== 'aquecimento')) : plural(series.length, 'série', 'séries')}</span></li>)}</ul>
+      <ul className="divide-y divide-linha">{p.itens.map(({ ex, series, ultima, sugestao }) => <li key={ex.id} className="py-2.5"><span className="flex justify-between gap-3"><span className="font-semibold">{ex.nome}</span><span className="n shrink-0 text-sm text-suave">{ultima ? dataCurta(ultima) : 'nunca feito'}</span></span><span className="n block text-suave">{ultima ? resumoSeries(series.filter(s => s.tipo !== 'aquecimento')) : plural(series.length, 'série', 'séries')}{sugestao && <span className="font-semibold text-tinta"> · subir para {num(sugestao.para)} kg</span>}</span></li>)}</ul>
     </Folha>
   )
 }

@@ -1,4 +1,4 @@
-import type { Exercicio, Serie } from './tipos.ts'
+import type { Exercicio, Faixa, Serie } from './tipos.ts'
 
 /** Epley: só de 2 a 12 repetições; com 1, a própria carga. */
 export function umRM(carga: number | null, reps: number | null): number | null {
@@ -43,4 +43,25 @@ export function recordes(anteriores: Serie[], novas: Serie[]): Recorde[] {
     if (antes !== undefined && reps > antes) r.push({ tipo: 'reps', valor: reps, carga })
   }
   return r
+}
+
+export interface Sugestao { de: number; para: number; motivo: 'topo' | 'repetiu' | 'anotou'; reps: number | null }
+
+/**
+ * Hora de subir a carga? Olha os treinos anteriores do exercício, do mais novo ao mais antigo:
+ * - você anotou "aumentar carga" na última vez; ou
+ * - havia meta ("6 a 8") e todas as séries chegaram ao topo; ou
+ * - sem meta, as mesmas repetições saíram em todas as séries em dois treinos seguidos.
+ * Faixa sem número exato ("6–8") não prova nada: sem anotação, não sugere.
+ */
+export function sugerirCarga(treinos: Serie[][], faixa: Faixa | undefined, incremento: number): Sugestao | null {
+  const uteis = (l: Serie[] = []) => l.filter(s => valida(s) && s.tipo !== 'drop' && s.carga !== null)
+  const l = uteis(treinos[0]), de = l[0]?.carga
+  if (de === null || de === undefined || incremento <= 0 || l.some(s => s.carga !== de)) return null
+  const r = (motivo: Sugestao['motivo'], reps: number | null): Sugestao => ({ de, para: Math.round((de + incremento) * 100) / 100, motivo, reps })
+  if (treinos[0].some(s => /(aumentar|subir)\s+(a\s+|o\s+)?(carga|peso)/i.test(s.observacao) && !/n[ãa]o\s+(\S+\s+)?(aumentar|subir)/i.test(s.observacao))) return r('anotou', null)
+  const fez = (x: Serie[], n: number) => x.length > 0 && x.every(s => s.reps !== null && s.reps >= n && (s.repsMax === null || s.repsMax === s.reps))
+  if (faixa) return fez(l, faixa[1]) ? r('topo', faixa[1]) : null
+  const n = l[0].reps, antes = uteis(treinos[1])
+  return n !== null && fez(l, n) && fez(antes, n) && antes.every(s => s.carga === de) ? r('repetiu', n) : null
 }

@@ -80,3 +80,27 @@ export function semana(inicio: string, exs: Exercicio[], sessoes: Sessao[], seri
   }
   return [...r.values()]
 }
+
+export interface Parado { ex: Exercicio; carga: number; desde: string; treinos: number }
+/**
+ * Exercícios ainda em uso que não melhoram: nem carga, nem 1RM estimado, nem repetições na maior carga,
+ * há pelo menos 6 semanas e 6 treinos.
+ */
+export function parados(exs: Exercicio[], sessoes: Sessao[], series: Serie[], hoje: string): Parado[] {
+  const ses = new Map(sessoes.filter(s => s.status === 'concluida').map(s => [s.id, s])), porEx = new Map<string, Serie[]>()
+  for (const s of series) if (ses.has(s.sessaoId)) (porEx.get(s.exercicioId) ?? porEx.set(s.exercicioId, []).get(s.exercicioId)!).push(s)
+  return exs.flatMap(ex => {
+    const l = porEx.get(ex.id) ?? [], ps = pontos(ex, l, [...new Set(l.map(s => s.sessaoId))].map(i => ses.get(i)!)).filter(p => p.carga !== null)
+    const u = ps.at(-1)
+    if (!u || ex.arquivado || u.data < somarDias(hoje, -30)) return []
+    let carga = -1, reps = 0, rm = 0, i = 0
+    ps.forEach((p, n) => {
+      const m = marcas(p.series), nasMaior = m.repsPorCarga.get(Math.max(carga, p.carga!)) ?? 0
+      if (p.carga! > carga || nasMaior > reps || (m.rm ?? 0) > rm + 1e-9) i = n
+      if (p.carga! > carga) { carga = p.carga!; reps = nasMaior } else reps = Math.max(reps, nasMaior)
+      rm = Math.max(rm, m.rm ?? 0)
+    })
+    const treinos = ps.length - 1 - i
+    return treinos >= 6 && ps[i].data <= somarDias(hoje, -42) ? [{ ex, carga: u.carga!, desde: ps[i].data, treinos }] : []
+  }).sort((a, b) => a.desde.localeCompare(b.desde) || b.treinos - a.treinos)
+}

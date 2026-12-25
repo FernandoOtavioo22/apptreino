@@ -43,6 +43,7 @@ export interface Sessao {
   origem: 'app' | 'importacao'
 }
 
+export type Faixa = [min: number, max: number]
 export interface Serie {
   id: string
   sessaoId: string
@@ -53,6 +54,8 @@ export interface Serie {
   reps: number | null
   /** Topo da faixa ("6-8"). null quando o número é exato. */
   repsMax: number | null
+  /** Meta de repetições ("6 a 8"). Continua guardada depois de anotar o número exato. */
+  faixa?: Faixa
   minutos: number | null
   tipo: TipoSerie
   concluida: boolean

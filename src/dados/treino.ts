@@ -1,8 +1,8 @@
 import { db, novoId } from './db.ts'
 import { dataLocal } from '../dominio/datas.ts'
 import { juntar } from '../dominio/formato.ts'
-import { recordes, valida, volumeSerie, type Recorde } from '../dominio/calculos.ts'
-import type { Descanso, Exercicio, Grupo, ItemRotina, Rotina, Serie, Sessao, TipoSerie } from '../dominio/tipos.ts'
+import { recordes, sugerirCarga, valida, volumeSerie, type Recorde, type Sugestao } from '../dominio/calculos.ts'
+import type { Descanso, Exercicio, Faixa, Grupo, ItemRotina, Rotina, Serie, Sessao, TipoSerie } from '../dominio/tipos.ts'
 
 export type Desfazer = () => Promise<void>
 const tudo = [db.sessoes, db.series, db.exercicios, db.rotinas, db.estado]
@@ -19,15 +19,23 @@ export const sessaoAberta = () => db.sessoes.where({ status: 'andamento' }).firs
 export interface UltimaVez { data: string; series: Serie[] }
 
 /** Última sessão concluída com o exercício, em qualquer rotina, até a data da sessão informada. */
-export async function ultimaVez(exercicioId: string, sessao: Sessao, soComReps = false): Promise<UltimaVez | null> {
+export const ultimaVez = async (exercicioId: string, sessao: Sessao, soComReps = false): Promise<UltimaVez | null> => (await ultimasVezes(exercicioId, sessao, 1, soComReps))[0] ?? null
+
+/** Os últimos `n` treinos em que o exercício foi feito antes desta sessão, do mais novo ao mais antigo. */
+async function ultimasVezes(exercicioId: string, sessao: Sessao, n: number, soComReps = false): Promise<UltimaVez[]> {
   const feitas = (await db.series.where({ exercicioId }).toArray()).filter(s => s.concluida && s.sessaoId !== sessao.id && (!soComReps || s.reps !== null))
   const sessoes = (await db.sessoes.bulkGet([...new Set(feitas.map(s => s.sessaoId))]))
     .filter((s): s is Sessao => !!s && s.status === 'concluida' && s.data <= sessao.data)
     .filter(s => s.data < sessao.data || s.inicio === null || sessao.inicio === null || s.inicio < sessao.inicio)
     .sort((a, b) => (chaveTempo(a) < chaveTempo(b) ? 1 : -1))
-  const alvo = sessoes[0]
-  return alvo ? { data: alvo.data, series: feitas.filter(s => s.sessaoId === alvo.id).sort(porOrdem) } : null
+  return sessoes.slice(0, n).map(a => ({ data: a.data, series: feitas.filter(s => s.sessaoId === a.id).sort(porOrdem) }))
 }
+
+export async function sugestaoCarga(ex: Exercicio, sessao: Sessao, faixa: Faixa | undefined): Promise<Sugestao | null> {
+  return ex.tipoCarga === 'cardio' ? null : sugerirCarga((await ultimasVezes(ex.id, sessao, 2)).map(u => u.series), faixa, ex.incremento)
+}
+
+export const faixaDe = (min: number | null, max: number | null): Faixa | undefined => (min !== null && max !== null && min < max ? [min, max] : undefined)
 
 const serieVazia = (sessaoId: string, exercicioId: string, ordem: number): Serie => ({
   id: novoId(), sessaoId, exercicioId, ordem, carga: null, reps: null, repsMax: null, minutos: null,
@@ -47,9 +55,12 @@ async function montar(sessao: Sessao, exercicioId: string, n?: number, faixa?: P
   }
   const qtd = Math.max(1, n ?? (trabalho.length || ex.seriesPadrao))
   const modelos: (Serie | undefined)[] = [...ult.filter(s => s.tipo === 'aquecimento'), ...Array.from({ length: qtd }, (_, i) => trabalho[i] ?? trabalho.at(-1))]
+  // A meta vem da rotina; sem ela, da última vez. Com meta, a série volta a perguntar quantas repetições saíram.
+  const meta = faixaDe(faixa?.repsMin ?? null, faixa?.repsMax ?? null) ?? trabalho.map(s => s.faixa ?? faixaDe(s.reps, s.repsMax)).find(Boolean)
   return modelos.map((m, i) => ({
     ...serieVazia(sessao.id, exercicioId, i),
     ...(m ? { carga: m.carga, reps: m.reps, repsMax: m.repsMax, minutos: m.minutos, tipo: m.tipo } : { reps: faixa?.repsMin ?? null, repsMax: faixa?.repsMax ?? null }),
+    ...(meta && m?.tipo !== 'aquecimento' && !m?.minutos && { reps: meta[0], repsMax: meta[1], faixa: meta }),
   }))
 }
 
@@ -86,7 +97,7 @@ export async function iniciarRotina(id: string, data?: string) {
   return criar(r.nome, r.id, r.itens, data)
 }
 
-export interface PreviaRotina { rotina: Rotina; itens: { ex: Exercicio; series: Serie[]; ultima: string | null }[] }
+export interface PreviaRotina { rotina: Rotina; itens: { ex: Exercicio; series: Serie[]; ultima: string | null; sugestao: Sugestao | null }[] }
 /** Mostra o que a rotina traria, com as mesmas cargas do início de verdade, sem gravar nada. */
 export async function previaRotina(id: string, data = dataLocal()): Promise<PreviaRotina | null> {
   const rotina = await db.rotinas.get(id)
@@ -94,7 +105,9 @@ export async function previaRotina(id: string, data = dataLocal()): Promise<Prev
   const s: Sessao = { id: '', data, inicio: data === dataLocal() ? Date.now() : null, fim: null, criadaEm: Date.now(), nome: rotina.nome, grupos: [], rotinaId: id, exercicios: [], observacao: '', status: 'andamento', origem: 'app' }
   const itens = await Promise.all(rotina.itens.map(async i => {
     const ex = await db.exercicios.get(i.exercicioId)
-    return ex ? { ex, series: await montar(s, ex.id, i.series, i), ultima: (await ultimaVez(ex.id, s))?.data ?? null } : null
+    if (!ex) return null
+    const series = await montar(s, ex.id, i.series, i)
+    return { ex, series, ultima: (await ultimaVez(ex.id, s))?.data ?? null, sugestao: await sugestaoCarga(ex, s, series.find(x => x.faixa)?.faixa) }
   }))
   return { rotina, itens: itens.filter(i => i !== null) }
 }
@@ -103,7 +116,10 @@ export async function itensDaSessao(id: string): Promise<ItemRotina[]> {
   const s = await db.sessoes.get(id)
   const series = (await seriesDe(id)).filter(x => x.concluida && x.tipo !== 'aquecimento')
   return (s?.exercicios ?? [])
-    .map(exercicioId => ({ exercicioId, series: series.filter(x => x.exercicioId === exercicioId).length, repsMin: null, repsMax: null }))
+    .map(exercicioId => {
+      const l = series.filter(x => x.exercicioId === exercicioId), f = l.find(x => x.faixa)?.faixa
+      return { exercicioId, series: l.length, repsMin: f?.[0] ?? null, repsMax: f?.[1] ?? null }
+    })
     .filter(i => i.series > 0)
 }
 
@@ -134,12 +150,13 @@ export function proximaPendente(sessao: Sessao, series: Serie[], atual?: Serie):
 }
 
 /** Conclui, escolhe a próxima, inicia o descanso e devolve os recordes batidos por esta série. */
-export async function concluirSerie(id: string): Promise<Recorde[]> {
+export async function concluirSerie(id: string, reps?: number): Promise<Recorde[]> {
   return db.transaction('rw', tudo, async () => {
-    const s = await db.series.get(id)
-    if (!s || s.concluida) return []
+    const lida = await db.series.get(id)
+    if (!lida || lida.concluida) return []
+    const s: Serie = reps === undefined ? lida : { ...lida, reps, repsMax: null }
     const sessao = (await db.sessoes.get(s.sessaoId))!, ex = await db.exercicios.get(s.exercicioId)
-    await db.series.update(id, { concluida: true, concluidaEm: Date.now() })
+    await db.series.update(id, { reps: s.reps, repsMax: s.repsMax, concluida: true, concluidaEm: Date.now() })
     const prox = proximaPendente(sessao, await seriesDe(s.sessaoId), { ...s, concluida: true })
     await db.estado.put({ chave: 'ativa', valor: prox?.id ?? id })
     if (aoVivo(sessao) && ex) {
@@ -162,7 +179,9 @@ async function sessoesAntes(series: Serie[], sessao: Sessao): Promise<Set<string
 
 export async function reabrirSerie(id: string) {
   await db.transaction('rw', tudo, async () => {
-    await db.series.update(id, { concluida: false, concluidaEm: null })
+    // Com meta, reabrir volta a perguntar as repetições.
+    const f = (await db.series.get(id))?.faixa
+    await db.series.update(id, { concluida: false, concluidaEm: null, ...(f && { reps: f[0], repsMax: f[1] }) })
     await db.estado.bulkPut([{ chave: 'ativa', valor: id }, { chave: 'descanso', valor: null }])
   })
 }
@@ -177,6 +196,18 @@ export async function mudarCarga(id: string, carga: number | null) {
     const seguintes = (await seriesDe(s.sessaoId, s.exercicioId))
       .filter(x => x.ordem > s.ordem && !x.concluida && (x.tipo === 'aquecimento') === (s.tipo === 'aquecimento'))
     await db.series.bulkPut([s, ...seguintes].map(x => ({ ...x, carga })))
+  })
+}
+
+/** Meta de repetições do exercício: vale para as séries pendentes, para a rotina de origem e para as próximas vezes. */
+export async function mudarFaixa(sessaoId: string, exercicioId: string, faixa: Faixa | undefined) {
+  await db.transaction('rw', tudo, async () => {
+    const sessao = await db.sessoes.get(sessaoId), series = await seriesDe(sessaoId, exercicioId)
+    await db.series.bulkPut(series.filter(s => s.tipo !== 'aquecimento').map(({ faixa: _, ...s }) => ({
+      ...s, ...(faixa && { faixa }), ...(!s.concluida && (faixa ? { reps: faixa[0], repsMax: faixa[1] } : { repsMax: null })),
+    })))
+    const rotina = sessao?.rotinaId ? await db.rotinas.get(sessao.rotinaId) : undefined
+    if (rotina) await db.rotinas.update(rotina.id, { itens: rotina.itens.map(i => (i.exercicioId === exercicioId ? { ...i, repsMin: faixa?.[0] ?? null, repsMax: faixa?.[1] ?? null } : i)) })
   })
 }
 
@@ -208,7 +239,7 @@ export const anotarSerie = (id: string, observacao: string) => db.series.update(
 export async function adicionarSerie(sessaoId: string, exercicioId: string) {
   await db.transaction('rw', tudo, async () => {
     const series = await seriesDe(sessaoId, exercicioId), u = series.at(-1)
-    const nova = { ...serieVazia(sessaoId, exercicioId, (u?.ordem ?? -1) + 1), ...(u && { carga: u.carga, reps: u.reps, repsMax: u.repsMax, minutos: u.minutos, tipo: u.tipo }) }
+    const nova = { ...serieVazia(sessaoId, exercicioId, (u?.ordem ?? -1) + 1), ...(u && { carga: u.carga, reps: u.reps, repsMax: u.repsMax, minutos: u.minutos, tipo: u.tipo }), ...(u?.faixa && { reps: u.faixa[0], repsMax: u.faixa[1], faixa: u.faixa }) }
     await db.series.add(nova)
     const a = await db.estado.get('ativa'), atual = a?.chave === 'ativa' && a.valor ? await db.series.get(a.valor) : undefined
     if (!atual || atual.concluida) await ativar(nova.id)

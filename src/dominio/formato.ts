@@ -1,4 +1,4 @@
-import type { Recorde } from './calculos.ts'
+import type { Recorde, Sugestao } from './calculos.ts'
 import type { ModoCarga, Serie } from './tipos.ts'
 
 export const num = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 2 })
@@ -47,3 +47,5 @@ export const plural = (n: number, um: string, varios: string) => `${n} ${n === 1
 
 export const textoRecorde = (r: Recorde) =>
   r.tipo === 'carga' ? `Maior carga: ${kg(r.valor)}` : r.tipo === 'rm' ? `Melhor 1RM estimado: ${kg(Math.round(r.valor * 10) / 10)}` : `Mais repetições com ${kg(r.carga)}: ${r.valor}`
+export const textoSugestao = (s: Sugestao) =>
+  s.motivo === 'anotou' ? 'Você anotou para aumentar a carga.' : s.motivo === 'topo' ? `Você chegou a ${s.reps} em todas as séries.` : `Dois treinos seguidos com ${s.reps} em todas as séries.`

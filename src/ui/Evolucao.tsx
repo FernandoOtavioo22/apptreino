@@ -11,12 +11,13 @@ import { Grafico } from './Grafico.tsx'
 
 export function AbaEvolucao({ abrir }: { abrir: (id: string) => void }) {
   const hoje = dataLocal(), atual = ev.segundaFeira(hoje)
-  const [ini, setIni] = useState(atual), [texto, setTexto] = useState('')
+  const [ini, setIni] = useState(atual), [texto, setTexto] = useState(''), [todos, setTodos] = useState(false)
   const d = useLiveQuery(async () => ({ exs: await db.exercicios.toArray(), sessoes: await db.sessoes.where({ status: 'concluida' }).toArray(), series: await db.series.toArray() }))
   if (!d) return null
   const linhas = ev.semana(ini, d.exs, d.sessoes, d.series), max = Math.max(1, ...linhas.map(l => l.series)), total = linhas.reduce((n, l) => n + l.series, 0)
   const datas = new Map(d.sessoes.map(s => [s.id, s.data])), ultima = new Map<string, string>()
   for (const s of d.series) { const x = datas.get(s.sessaoId); if (x && s.concluida && x > (ultima.get(s.exercicioId) ?? '')) ultima.set(s.exercicioId, x) }
+  const parados = ev.parados(d.exs, d.sessoes, d.series, hoje)
   const lista = d.exs.filter(e => ultima.has(e.id) && [e.nome, ...e.apelidos].some(n => normalizar(n).includes(normalizar(texto))))
   return (
     <Tela titulo="Evolução">
@@ -37,6 +38,12 @@ export function AbaEvolucao({ abrir }: { abrir: (id: string) => void }) {
             </li>))}
           </ul>
         </section>
+        {parados.length > 0 && <section className="mt-6">
+          <h2 className="n flex items-baseline justify-between text-lg font-bold">Parados <span className="text-sm font-normal text-suave">{plural(parados.length, 'exercício', 'exercícios')}</span></h2>
+          <p className="text-sm text-suave">Sem subir carga nem repetições há 6 semanas ou mais.</p>
+          {(todos ? parados : parados.slice(0, 4)).map(p => <button key={p.ex.id} type="button" onClick={() => abrir(p.ex.id)} className="flex min-h-16 w-full items-center gap-2 border-b border-linha py-2 text-left"><span className="min-w-0 flex-1"><span className="block truncate">{p.ex.nome}</span><span className="n block text-sm text-suave">desde {dataCurta(p.desde)}, {plural(p.treinos, 'treino', 'treinos')}</span></span><span className="n font-semibold">{kg(p.carga)}</span><Icone n="seta" t={18} /></button>)}
+          {parados.length > 4 && <button type="button" onClick={() => setTodos(!todos)} className="min-h-12 w-full font-semibold text-tinta">{todos ? 'Mostrar menos' : `Ver todos os ${parados.length}`}</button>}
+        </section>}
         <section className="mt-6">
           <h2 className="mb-2 text-lg font-bold">Por exercício</h2>
           <input type="search" aria-label="Filtrar exercícios" placeholder="Filtrar" value={texto} onChange={e => setTexto(e.target.value)} className={CAIXA} />

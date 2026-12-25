@@ -19,6 +19,8 @@ type Regra = (v: unknown) => boolean
 const texto: Regra = v => typeof v === 'string', id: Regra = v => typeof v === 'string' && v.length > 0, bool: Regra = v => typeof v === 'boolean'
 const numero: Regra = v => typeof v === 'number' && Number.isFinite(v) && v >= 0
 const ouNulo = (r: Regra): Regra => v => v === null || r(v)
+const opcional = (r: Regra): Regra => v => v === undefined || r(v)
+const faixa: Regra = v => Array.isArray(v) && v.length === 2 && v.every(numero) && v[0] < v[1]
 const lista = (r: Regra): Regra => v => Array.isArray(v) && v.every(r)
 const um = (...o: readonly string[]): Regra => v => typeof v === 'string' && o.includes(v)
 const dataValida: Regra = v => {
@@ -33,7 +35,7 @@ const REGRAS: Record<'exercicios' | 'rotinas' | 'sessoes' | 'series', [string, R
   exercicios: ['exercício', objeto({ id, nome: id, apelidos: lista(texto), grupo: um(...GRUPOS), secundarios: lista(um(...GRUPOS)), tipoCarga: um('barra', 'halter', 'maquina', 'corporal', 'cardio'), modoCarga: um('total', 'porLado', 'porHalter'), incremento: numero, descansoSeg: numero, seriesPadrao: numero, observacao: texto, arquivado: bool })],
   rotinas: ['rotina', objeto({ id, nome: texto, itens: lista(objeto({ exercicioId: id, series: numero, repsMin: ouNulo(numero), repsMax: ouNulo(numero) })) })],
   sessoes: ['treino', objeto({ id, data: dataValida, inicio: ouNulo(numero), fim: ouNulo(numero), criadaEm: ouNulo(numero), nome: texto, grupos: lista(um(...GRUPOS)), rotinaId: ouNulo(texto), exercicios: lista(id), observacao: texto, status: um('andamento', 'concluida'), origem: um('app', 'importacao') })],
-  series: ['série', objeto({ id, sessaoId: id, exercicioId: id, ordem: numero, carga: ouNulo(numero), reps: ouNulo(numero), repsMax: ouNulo(numero), minutos: ouNulo(numero), tipo: um('normal', 'aquecimento', 'falha', 'drop'), concluida: bool, concluidaEm: ouNulo(numero), observacao: texto })],
+  series: ['série', objeto({ id, sessaoId: id, exercicioId: id, ordem: numero, carga: ouNulo(numero), reps: ouNulo(numero), repsMax: ouNulo(numero), faixa: opcional(faixa), minutos: ouNulo(numero), tipo: um('normal', 'aquecimento', 'falha', 'drop'), concluida: bool, concluidaEm: ouNulo(numero), observacao: texto })],
 }
 const CONFIG = objeto({ tema: um('escuro', 'claro'), manterTela: bool, som: bool })
 

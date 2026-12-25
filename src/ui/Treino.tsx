@@ -3,8 +3,8 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db, lerConfig } from '../dados/db.ts'
 import * as t from '../dados/treino.ts'
 import { dataCurta, dataLocal } from '../dominio/datas.ts'
-import { kg, plural, relogio, resumoSeries, sufixoCarga, textoRecorde, textoReps } from '../dominio/formato.ts'
-import type { Exercicio, Serie, Sessao, TipoSerie } from '../dominio/tipos.ts'
+import { kg, plural, relogio, resumoSeries, sufixoCarga, textoRecorde, textoReps, textoSugestao } from '../dominio/formato.ts'
+import type { Exercicio, Faixa, Serie, Sessao, TipoSerie } from '../dominio/tipos.ts'
 import { Botao, BotaoIcone, CAIXA, Campo, CampoNumero, CampoTexto, Folha, Icone, Opcoes, Passo, useAviso } from './base.tsx'
 import { BuscaExercicio, EditorExercicio } from './Exercicios.tsx'
 import { useAgora, useTelaLigada } from './dispositivo.ts'
@@ -56,6 +56,35 @@ function UltimaVez({ sessao, id }: { sessao: Sessao; id: string }) {
   return <p className="n min-h-6 text-suave">{u ? `Última vez: ${resumoSeries(u.series.filter(s => s.tipo !== 'aquecimento'))} (${dataCurta(u.data)})` : 'Sem registro anterior'}{notas && <span className="block text-texto">{notas}</span>}</p>
 }
 
+/** Só aparece antes da primeira série e some sozinha se a carga já mudou. */
+function SubirCarga({ sessao, ex, series }: { sessao: Sessao; ex: Exercicio; series: Serie[] }) {
+  const alvo = series.find(s => s.tipo !== 'aquecimento'), faixa = alvo?.faixa
+  const g = useLiveQuery(() => t.sugestaoCarga(ex, sessao, faixa), [ex, sessao.id, sessao.data, faixa?.join()])
+  if (!g || !alvo || series.some(s => s.concluida && s.tipo !== 'aquecimento') || alvo.carga !== g.de) return null
+  return (
+    <div className="my-2 flex items-center gap-3 rounded-xl border border-tinta py-2 pr-2 pl-3">
+      <p className="min-w-0 flex-1"><strong className="block">Hora de subir a carga</strong><span className="n text-sm text-suave">{textoSugestao(g)}</span></p>
+      <Botao onClick={() => t.mudarCarga(alvo.id, g.para)}><span className="n">Usar {kg(g.para)}</span></Botao>
+    </div>
+  )
+}
+
+function MetaReps({ atual, mudar }: { atual?: Faixa; mudar: (f: Faixa | undefined) => void }) {
+  const [v, setV] = useState<[number | null, number | null]>(atual ?? [null, null])
+  const trocar = (n: [number | null, number | null]) => { setV(n); const f = t.faixaDe(...n); if (f || (n[0] === null && n[1] === null)) mudar(f) }
+  const incompleta = (v[0] !== null || v[1] !== null) && !t.faixaDe(...v)
+  return (
+    <div className="pb-2">
+      <div className="flex items-center justify-between"><span>Meta de repetições</span>
+        <div className="flex items-center gap-2 text-suave">
+          <div className="w-14 rounded-xl border border-linha text-texto"><CampoNumero inteiro rotulo="Meta, mínimo" valor={v[0]} aoMudar={n => trocar([n, v[1]])} className="min-h-12" /></div>a
+          <div className="w-14 rounded-xl border border-linha text-texto"><CampoNumero inteiro rotulo="Meta, máximo" valor={v[1]} aoMudar={n => trocar([v[0], n])} className="min-h-12" /></div>
+        </div></div>
+      <p className="mt-1 text-sm text-suave">{incompleta ? 'Preencha os dois, do menor para o maior.' : 'Com meta, você conclui a série tocando no número que fez. Vazio, sem meta.'}</p>
+    </div>
+  )
+}
+
 type Aberto = null | { q: 'buscar' } | { q: 'trocar' | 'menu' | 'editar'; ex: string } | { q: 'serie'; id: string } | { q: 'terminar' | 'treino' }
 
 export function TelaTreino({ id, sair, terminou }: { id: string; sair: () => void; terminou: (id: string) => void }) {
@@ -84,12 +113,16 @@ export function TelaTreino({ id, sair, terminou }: { id: string; sair: () => voi
   const falta = ativa && (cardio ? ativa.minutos === null : ativa.reps === null)
   const fechar = () => setAberto(null)
 
-  const concluir = () => {
+  // Com meta em aberto ("6–8"), o próprio botão de concluir pergunta quantas saíram.
+  const opcoes = ativa && !cardio && ativa.reps !== null && ativa.repsMax !== null && ativa.repsMax > ativa.reps && ativa.repsMax - ativa.reps < 10
+    ? Array.from({ length: ativa.repsMax - ativa.reps + 1 }, (_, i) => ativa.reps! + i) : null
+
+  const concluir = (reps?: number) => {
     // O botão fica no mesmo lugar para a série seguinte: um toque duplo sem querer não pode concluir duas.
     if (!ativa || Date.now() - travado.current < 700) return
     travado.current = Date.now()
     const nome = exAtivo?.nome
-    void t.concluirSerie(ativa.id).then(r => { if (r[0]) avisar(`Recorde em ${nome}. ${textoRecorde(r[0])}`) })
+    void t.concluirSerie(ativa.id, reps).then(r => { if (r[0]) avisar(`Recorde em ${nome}. ${textoRecorde(r[0])}`) })
   }
   const encerrar = async () => {
     if (!s.some(x => x.concluida)) { const d = await t.excluirSessao(id); avisar('Treino vazio descartado', d); sair(); return }
@@ -132,6 +165,7 @@ export function TelaTreino({ id, sair, terminou }: { id: string; sair: () => voi
                 <BotaoIcone icone="menu" rotulo={`Opções de ${ex.nome}`} onClick={() => setAberto({ q: 'menu', ex: eid })} className="-mr-3" />
               </div>
               <UltimaVez sessao={sessao} id={eid} />
+              {aoVivo && <SubirCarga sessao={sessao} ex={ex} series={l} />}
               {ex.observacao && <p>{ex.observacao}</p>}
               <ol className="mt-2">
                 {l.map((x, i) => (
@@ -165,9 +199,12 @@ export function TelaTreino({ id, sair, terminou }: { id: string; sair: () => voi
                 <Ajuste rotulo="repetições" inteiro valor={ativa.reps} faixa={ativa.repsMax !== null && ativa.repsMax !== ativa.reps ? textoReps(ativa) : undefined} aoMudar={n => t.mudarReps(ativa.id, n)} passo={x => t.mudarReps(ativa.id, t.passoReps(ativa, x))} />
               </>}
           </div>
-          <div className="mt-3 flex gap-2">
-            {!ativa.concluida
-              ? <Botao estilo="marca" disabled={falta} className="min-h-18 w-full text-xl" onClick={concluir}>{falta ? (cardio ? 'Informe os minutos' : 'Informe as repetições') : <><Icone n="ok" t={28} /> Concluir série {doAtivo.indexOf(ativa) + 1} de {doAtivo.length}</>}</Botao>
+          {!ativa.concluida && opcoes && <p className="mt-2 text-center text-sm text-suave">Série {doAtivo.indexOf(ativa) + 1} de {doAtivo.length}: toque em quantas você fez para concluir</p>}
+          <div className={`flex gap-2 ${!ativa.concluida && opcoes ? 'mt-1 flex-wrap' : 'mt-3'}`}>
+            {!ativa.concluida && opcoes
+              ? opcoes.map(n => <Botao key={n} estilo="marca" aria-label={`Concluir com ${n} repetições`} className={`n text-2xl ${opcoes.length > 5 ? 'min-h-14 min-w-[17%]' : 'min-h-18'} flex-1`} onClick={() => concluir(n)}>{n}</Botao>)
+              : !ativa.concluida
+              ? <Botao estilo="marca" disabled={falta} className="min-h-18 w-full text-xl" onClick={() => concluir()}>{falta ? (cardio ? 'Informe os minutos' : 'Informe as repetições') : <><Icone n="ok" t={28} /> Concluir série {doAtivo.indexOf(ativa) + 1} de {doAtivo.length}</>}</Botao>
               : <>
                 <Botao estilo="alto" className="min-h-18" onClick={() => t.reabrirSerie(ativa.id)}>Reabrir</Botao>
                 {pendentes.length ? <Botao estilo="marca" className="min-h-18 flex-1 text-lg" onClick={() => { const p = t.proximaPendente(sessao, s, ativa); if (p) void t.ativar(p.id) }}>Ir para a próxima</Botao>
@@ -182,6 +219,7 @@ export function TelaTreino({ id, sair, terminou }: { id: string; sair: () => voi
         <Folha titulo={noMenu.nome} fechar={fechar}>
           <div className="space-y-2">
             {noMenu.tipoCarga !== 'cardio' && <div className="flex items-center justify-between pb-2"><span>Descanso deste exercício</span><Passo rotulo="descanso" texto={relogio(noMenu.descansoSeg)} menos={noMenu.descansoSeg >= 15 ? () => db.exercicios.update(noMenu.id, { descansoSeg: noMenu.descansoSeg - 15 }) : undefined} mais={() => db.exercicios.update(noMenu.id, { descansoSeg: noMenu.descansoSeg + 15 })} /></div>}
+            {noMenu.tipoCarga !== 'cardio' && <MetaReps key={noMenu.id} atual={s.find(x => x.exercicioId === noMenu.id && x.faixa)?.faixa} mudar={f => void t.mudarFaixa(id, noMenu.id, f)} />}
             <div className="flex gap-2">
               <Botao className="flex-1" disabled={sessao.exercicios[0] === noMenu.id} onClick={() => t.moverExercicio(id, noMenu.id, -1)}><Icone n="subir" t={20} /> Subir</Botao>
               <Botao className="flex-1" disabled={sessao.exercicios.at(-1) === noMenu.id} onClick={() => t.moverExercicio(id, noMenu.id, 1)}><Icone n="descer" t={20} /> Descer</Botao>
