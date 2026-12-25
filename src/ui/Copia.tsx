@@ -21,6 +21,17 @@ async function entregar(nome: string, conteudo: string, tipo: string): Promise<b
 }
 const br = (d: string) => d.split('-').reverse().join('/')
 
+/** Backup em um toque, sem sair da tela. Só aparece montado quando há o que lembrar, porque prepara o arquivo antes. */
+export function CartaoBackup({ sit }: { sit: c.SituacaoBackup }) {
+  const avisar = useAviso(), json = useLiveQuery(async () => JSON.stringify(await c.criarBackup()))
+  return (
+    <div className="flex items-center gap-3 rounded-xl bg-painel p-4">
+      <span className="n min-w-0 flex-1"><strong className="block">{plural(sit.novos, 'treino sem cópia', 'treinos sem cópia')}</strong><span className="text-sm text-suave">{sit.ultimo ? `Último backup ${haQuanto(dataLocal(new Date(sit.ultimo)))}.` : 'Você ainda não fez backup.'} Tudo está só neste aparelho.</span></span>
+      <Botao disabled={!json} onClick={async () => { if (json && await entregar(`backup-treino-${dataLocal()}.json`, json, 'application/json')) { await c.marcarBackup(); avisar('Backup exportado') } }}>Fazer backup</Botao>
+    </div>
+  )
+}
+
 export function TelaCopia({ voltar }: { voltar: () => void }) {
   const avisar = useAviso()
   const sit = useLiveQuery(() => c.situacaoBackup())

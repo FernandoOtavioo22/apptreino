@@ -81,7 +81,7 @@ export function semana(inicio: string, exs: Exercicio[], sessoes: Sessao[], seri
   return [...r.values()]
 }
 
-export interface Parado { ex: Exercicio; carga: number; desde: string; treinos: number }
+export interface Parado { ex: Exercicio; carga: number; desde: string; treinos: number; ultimos: Serie[][] }
 /**
  * Exercícios ainda em uso que não melhoram: nem carga, nem 1RM estimado, nem repetições na maior carga,
  * há pelo menos 6 semanas e 6 treinos.
@@ -101,7 +101,7 @@ export function parados(exs: Exercicio[], sessoes: Sessao[], series: Serie[], ho
       rm = Math.max(rm, m.rm ?? 0)
     })
     const treinos = ps.length - 1 - i
-    return treinos >= 6 && ps[i].data <= somarDias(hoje, -42) ? [{ ex, carga: u.carga!, desde: ps[i].data, treinos }] : []
+    return treinos >= 6 && ps[i].data <= somarDias(hoje, -42) ? [{ ex, carga: u.carga!, desde: ps[i].data, treinos, ultimos: ps.slice(-2).reverse().map(p => p.series) }] : []
   }).sort((a, b) => a.desde.localeCompare(b.desde) || b.treinos - a.treinos)
 }
 

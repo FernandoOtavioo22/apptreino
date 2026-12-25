@@ -61,10 +61,14 @@ export async function apagarTudo() {
 export const marcarBackup = () => db.estado.put({ chave: 'backup', valor: Date.now() })
 const SEMANA = 7 * 86_400_000
 
-export interface SituacaoBackup { ultimo: number | null; novos: number; lembrar: boolean }
-/** Lembra quando há treino feito no app e sem cópia há 7 dias. O histórico importado já tem o próprio arquivo. */
+export interface SituacaoBackup { ultimo: number | null; novos: number; lembrar: boolean; aoTerminar: boolean }
+/**
+ * Lembra quando há treino feito no app e sem cópia há 7 dias. O histórico importado já tem o próprio arquivo.
+ * `aoTerminar` é mais insistente: nunca fiz backup, ou já são 3 treinos sem cópia.
+ */
 export async function situacaoBackup(agora = Date.now()): Promise<SituacaoBackup> {
   const e = await db.estado.get('backup'), ultimo = e?.chave === 'backup' ? e.valor : null
   const novos = (await db.sessoes.where({ status: 'concluida' }).toArray()).filter(s => s.criadaEm !== null && s.criadaEm > (ultimo ?? 0)).map(s => s.criadaEm!)
-  return { ultimo, novos: novos.length, lembrar: novos.length > 0 && agora - (ultimo ?? Math.min(...novos)) >= SEMANA }
+  const lembrar = novos.length > 0 && agora - (ultimo ?? Math.min(...novos)) >= SEMANA
+  return { ultimo, novos: novos.length, lembrar, aoTerminar: lembrar || novos.length >= 3 || (ultimo === null && novos.length > 0) }
 }

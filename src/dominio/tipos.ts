@@ -43,6 +43,8 @@ export interface Sessao {
   origem: 'app' | 'importacao'
   /** Treino leve: parte da carga normal usada (0,7 = 70%). Fica fora de recordes, sugestões e comparações. */
   leve?: number
+  /** Treino cortado para caber no tempo. Fica fora da comparação de volume com o anterior. */
+  curto?: boolean
 }
 
 export type Faixa = [min: number, max: number]

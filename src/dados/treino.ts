@@ -1,3 +1,4 @@
+import { encurtar, itemTempo, minutosDe, ritmo, type ItemTempo } from '../dominio/plano.ts'
 import { db, lerConfig, novoId } from './db.ts'
 import { dataLocal } from '../dominio/datas.ts'
 import { juntar } from '../dominio/formato.ts'
@@ -105,12 +106,15 @@ export async function iniciarRotina(id: string, data?: string, leve?: boolean) {
   return criar(r.nome, r.id, r.itens, data, leve)
 }
 
+/** Só para consultar o histórico "como se" um treino começasse agora. Nunca é gravada. */
+const sessaoFicticia = (data: string): Sessao => ({ id: '', data, inicio: data === dataLocal() ? Date.now() : null, fim: null, criadaEm: Date.now(), nome: '', grupos: [], rotinaId: null, exercicios: [], observacao: '', status: 'andamento', origem: 'app' })
+
 export interface PreviaRotina { rotina: Rotina; leve: boolean; itens: { ex: Exercicio; series: Serie[]; ultima: string | null; sugestao: Sugestao | null }[] }
 /** Mostra o que a rotina traria, com as mesmas cargas do início de verdade, sem gravar nada. */
 export async function previaRotina(id: string, data = dataLocal(), leve?: boolean): Promise<PreviaRotina | null> {
   const rotina = await db.rotinas.get(id)
   if (!rotina) return null
-  const s: Sessao = { id: '', data, inicio: data === dataLocal() ? Date.now() : null, fim: null, criadaEm: Date.now(), nome: rotina.nome, grupos: [], rotinaId: id, exercicios: [], observacao: '', status: 'andamento', origem: 'app', ...(await fatorLeve(data, leve)) }
+  const s: Sessao = { ...sessaoFicticia(data), ...(await fatorLeve(data, leve)) }
   const itens = await Promise.all(rotina.itens.map(async i => {
     const ex = await db.exercicios.get(i.exercicioId)
     if (!ex) return null
@@ -345,6 +349,84 @@ export async function trocarExercicio(sessaoId: string, de: string, para: string
   })
 }
 
+/** Aparelho ocupado: passa para depois do próximo exercício com séries por fazer, e já vai para ele. */
+export async function deixarParaDepois(sessaoId: string, exercicioId: string): Promise<Desfazer | null> {
+  return db.transaction('rw', tudo, async () => {
+    const s = (await db.sessoes.get(sessaoId))!, series = await seriesDe(sessaoId), i = s.exercicios.indexOf(exercicioId)
+    const pendente = (e: string) => series.filter(x => x.exercicioId === e && !x.concluida).sort(porOrdem)[0]
+    const prox = [...s.exercicios.slice(i + 1), ...s.exercicios.slice(0, i)].find(pendente)
+    if (i < 0 || !prox) return null
+    const l = s.exercicios.filter(e => e !== exercicioId)
+    l.splice(l.indexOf(prox) + 1, 0, exercicioId)
+    await db.sessoes.update(sessaoId, { exercicios: l })
+    await ativar(pendente(prox)!.id)
+    return () => db.transaction('rw', tudo, async () => {
+      const agora = await db.sessoes.get(sessaoId), p = (await seriesDe(sessaoId, exercicioId)).find(x => !x.concluida)
+      if (!agora?.exercicios.includes(exercicioId)) return
+      await db.sessoes.update(sessaoId, { exercicios: agora.exercicios.filter(e => e !== exercicioId).toSpliced(i, 0, exercicioId) })
+      if (p) await ativar(p.id)
+    })
+  })
+}
+
+export interface Substituto { ex: Exercicio; ultima: UltimaVez | null }
+/** Do mesmo grupo: primeiro os que já fiz, depois os que trabalham os mesmos grupos secundários, depois os mais recentes. */
+export async function substitutos(exercicioId: string, fora: string[], sessao?: Sessao): Promise<Substituto[]> {
+  const ex = await db.exercicios.get(exercicioId)
+  if (!ex) return []
+  const s = sessao ?? sessaoFicticia(dataLocal())
+  const l = (await db.exercicios.toArray()).filter(e => e.grupo === ex.grupo && e.id !== ex.id && !e.arquivado && !fora.includes(e.id))
+  const comum = (e: Exercicio) => e.secundarios.filter(g => ex.secundarios.includes(g)).length
+  return (await Promise.all(l.map(async e => ({ ex: e, ultima: await ultimaVez(e.id, s) }))))
+    .sort((a, b) => Number(!!b.ultima) - Number(!!a.ultima) || comum(b.ex) - comum(a.ex) || (b.ultima?.data ?? '').localeCompare(a.ultima?.data ?? '') || a.ex.nome.localeCompare(b.ex.nome, 'pt-BR'))
+}
+
+/** Troca em todas as rotinas que usam o exercício, mantendo séries e meta. Rotina que já tem o novo fica como está. */
+export async function trocarNasRotinas(de: string, para: string): Promise<{ nomes: string[]; desfazer: Desfazer }> {
+  const antes = (await db.rotinas.toArray()).filter(r => r.itens.some(i => i.exercicioId === de) && !r.itens.some(i => i.exercicioId === para))
+  await db.rotinas.bulkPut(antes.map(r => ({ ...r, itens: r.itens.map(i => (i.exercicioId === de ? { ...i, exercicioId: para } : i)) })))
+  return { nomes: antes.map(r => r.nome), desfazer: async () => { await db.rotinas.bulkPut(antes) } }
+}
+
+// ---------- Treino curto ----------
+
+export const meuRitmo = async () => ritmo((await db.series.toArray()).filter(s => s.concluidaEm !== null), new Map((await db.exercicios.toArray()).map(e => [e.id, e.descansoSeg])))
+
+const temposDa = async (sessao: Sessao): Promise<ItemTempo[]> => {
+  const series = await seriesDe(sessao.id)
+  return (await db.exercicios.bulkGet(sessao.exercicios)).filter((e): e is Exercicio => !!e).map(e => itemTempo(e, series.filter(s => s.exercicioId === e.id)))
+}
+export const minutosQueFaltam = async (sessaoId: string) => { const s = await db.sessoes.get(sessaoId); return s ? minutosDe(await temposDa(s), await meuRitmo()) : 0 }
+
+/** Corta só o que falta fazer. Desfazer devolve os cortes sem mexer no que foi feito depois. */
+export async function encurtarTreino(sessaoId: string, minutos: number): Promise<{ minutos: number; desfazer: Desfazer } | null> {
+  const r = await meuRitmo()
+  return db.transaction('rw', tudo, async () => {
+    const s = (await db.sessoes.get(sessaoId))!, antes = await temposDa(s), depois = encurtar(antes, minutos, r), series = await seriesDe(sessaoId)
+    const cortes = depois.flatMap((d, i) => {
+      const p = series.filter(x => x.exercicioId === d.id && !x.concluida).sort(porOrdem)
+      if (d.series === 0 && antes[i].series > 0) return p
+      const n = antes[i].series - d.series
+      return n > 0 ? p.filter(x => x.tipo !== 'aquecimento').slice(-n) : []
+    })
+    if (!cortes.length) return null
+    const ids = new Set(cortes.map(x => x.id)), ficam = s.exercicios.filter(e => series.some(x => x.exercicioId === e && !ids.has(x.id)))
+    await db.series.bulkDelete([...ids])
+    await db.sessoes.update(sessaoId, { exercicios: ficam, curto: true })
+    await reposicionarAtiva(sessaoId)
+    return {
+      minutos: minutosDe(depois, r),
+      desfazer: () => db.transaction('rw', tudo, async () => {
+        const agora = await db.sessoes.get(sessaoId)
+        if (!agora || agora.status !== 'andamento') return
+        const { curto: _, ...resto } = agora
+        await db.sessoes.put({ ...resto, ...(s.curto && { curto: true }), exercicios: [...s.exercicios, ...agora.exercicios.filter(e => !s.exercicios.includes(e))] })
+        await db.series.bulkPut(cortes)
+      }),
+    }
+  })
+}
+
 // ---------- Terminar, editar, excluir ----------
 
 /** Remove o que não foi feito e recalcula os grupos. Usado ao terminar e ao sair da edição de um treino antigo. */
@@ -422,7 +504,7 @@ export interface Resumo {
 
 async function treinoAnterior(sessao: Sessao): Promise<Resumo['anterior']> {
   const igual = (s: Sessao) => (sessao.rotinaId ? s.rotinaId === sessao.rotinaId : s.nome === sessao.nome)
-  const a = (await sessoesRecentes()).find(s => s.id !== sessao.id && !s.leve && igual(s) && chaveTempo(s) < chaveTempo(sessao))
+  const a = (await sessoesRecentes()).find(s => s.id !== sessao.id && !s.leve && !s.curto && igual(s) && chaveTempo(s) < chaveTempo(sessao))
   if (!a) return null
   const exs = new Map((await db.exercicios.toArray()).map(e => [e.id, e]))
   const volume = (await seriesDe(a.id)).reduce((n, s) => n + (exs.has(s.exercicioId) ? volumeSerie(s, exs.get(s.exercicioId)!) : 0), 0)
@@ -445,7 +527,7 @@ export async function resumo(sessaoId: string): Promise<Resumo | null> {
     sessao, itens,
     series: itens.reduce((n, i) => n + i.series.filter(valida).length, 0),
     volume: itens.reduce((n, i) => n + i.series.reduce((v, s) => v + volumeSerie(s, i.ex), 0), 0),
-    anterior: sessao.leve ? null : await treinoAnterior(sessao),
+    anterior: sessao.leve || sessao.curto ? null : await treinoAnterior(sessao),
   }
 }
 

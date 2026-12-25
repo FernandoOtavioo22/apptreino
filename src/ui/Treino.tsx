@@ -6,9 +6,13 @@ import { dataCurta, dataLocal } from '../dominio/datas.ts'
 import { kg, plural, relogio, resumoSeries, sufixoCarga, textoRecorde, textoReps, textoSugestao } from '../dominio/formato.ts'
 import type { Exercicio, Faixa, Serie, Sessao, TipoSerie } from '../dominio/tipos.ts'
 import { Botao, BotaoIcone, CAIXA, Campo, CampoNumero, CampoTexto, Chave, Folha, Icone, Opcoes, Passo, useAviso } from './base.tsx'
+import { parados } from '../dominio/evolucao.ts'
+import { planoParado } from '../dominio/plano.ts'
+import { ListaSubstitutos } from './Evolucao.tsx'
 import { BuscaExercicio, EditorExercicio } from './Exercicios.tsx'
 import { useAgora, useTelaLigada } from './dispositivo.ts'
 
+export const TEMPOS = [20, 30, 45, 60]
 const NOME_TIPO: Record<TipoSerie, string> = { normal: 'Normal', aquecimento: 'Aquecimento', falha: 'Até a falha', drop: 'Drop set' }
 
 export function BarraDescanso() {
@@ -69,6 +73,42 @@ function SubirCarga({ sessao, ex, series }: { sessao: Sessao; ex: Exercicio; ser
   )
 }
 
+/** Exercício parado há semanas: o menor passo para sair do lugar, na hora em que dá para fazer. */
+function DicaParado({ ex, series }: { ex: Exercicio; series: Serie[] }) {
+  const faixa = series.find(s => s.faixa)?.faixa
+  const plano = useLiveQuery(async () => {
+    const l = await db.series.where({ exercicioId: ex.id }).toArray(), ses = (await db.sessoes.bulkGet([...new Set(l.map(s => s.sessaoId))])).filter(s => !!s)
+    const p = parados([ex], ses, l, dataLocal())[0]
+    return p ? planoParado(p.ultimos, ex, faixa) : null
+  }, [ex, faixa?.join()])
+  // "Suba para" já tem o próprio botão, em SubirCarga.
+  return plano && plano.tipo !== 'subir' ? <p className="n mt-1 font-semibold text-tinta">{plano.titulo}</p> : null
+}
+
+function Ocupado({ sessao, ex, pode, depois, trocar, buscar, fechar }: { sessao: Sessao; ex: Exercicio; pode: boolean; depois: () => void; trocar: (e: Exercicio) => void; buscar: () => void; fechar: () => void }) {
+  const l = useLiveQuery(() => t.substitutos(ex.id, sessao.exercicios, sessao), [ex.id, sessao])?.filter(x => x.ultima)
+  if (!l) return null
+  return (
+    <Folha titulo="Aparelho ocupado" fechar={fechar}>
+      {pode && <Botao estilo="marca" className="min-h-16 w-full text-lg" onClick={depois}>Fazer depois do próximo</Botao>}
+      {l.length > 0 && <><h3 className="mt-5 font-bold">Trocar por um que você já fez</h3><ListaSubstitutos opcoes={l} escolher={trocar} /></>}
+      <Botao className="mt-4 w-full" onClick={buscar}>Buscar outro exercício</Botao>
+    </Folha>
+  )
+}
+
+function PoucoTempo({ id, escolher, fechar }: { id: string; escolher: (min: number) => void; fechar: () => void }) {
+  const total = useLiveQuery(() => t.minutosQueFaltam(id), [id])
+  if (total === undefined) return null
+  const l = TEMPOS.filter(x => x <= total * 0.9)
+  return (
+    <Folha titulo="Quanto tempo resta?" fechar={fechar}>
+      <p className="n pb-4 text-suave">Faltam cerca de {Math.round(total)} min. {l.length ? 'O corte começa pelo cardio e pelas séries extras. O que você já fez fica.' : 'Já está curto.'}</p>
+      <div className="grid grid-cols-2 gap-2">{l.map(x => <Botao key={x} className="n min-h-16 text-lg" onClick={() => escolher(x)}>{x} min</Botao>)}</div>
+    </Folha>
+  )
+}
+
 function MetaReps({ atual, mudar }: { atual?: Faixa; mudar: (f: Faixa | undefined) => void }) {
   const [v, setV] = useState<[number | null, number | null]>(atual ?? [null, null])
   const trocar = (n: [number | null, number | null]) => { setV(n); const f = t.faixaDe(...n); if (f || (n[0] === null && n[1] === null)) mudar(f) }
@@ -85,7 +125,7 @@ function MetaReps({ atual, mudar }: { atual?: Faixa; mudar: (f: Faixa | undefine
   )
 }
 
-type Aberto = null | { q: 'buscar' } | { q: 'trocar' | 'menu' | 'editar'; ex: string } | { q: 'serie'; id: string } | { q: 'terminar' | 'treino' }
+type Aberto = null | { q: 'buscar' } | { q: 'trocar' | 'menu' | 'editar' | 'ocupado'; ex: string } | { q: 'serie'; id: string } | { q: 'terminar' | 'treino' | 'tempo' }
 
 export function TelaTreino({ id, sair, terminou }: { id: string; sair: () => void; terminou: (id: string) => void }) {
   const avisar = useAviso()
@@ -167,6 +207,7 @@ export function TelaTreino({ id, sair, terminou }: { id: string; sair: () => voi
               </div>
               <UltimaVez sessao={sessao} id={eid} />
               {aoVivo && <SubirCarga sessao={sessao} ex={ex} series={l} />}
+              {aoVivo && !sessao.leve && feitas < l.length && <DicaParado ex={ex} series={l} />}
               {ex.observacao && <p>{ex.observacao}</p>}
               <ol className="mt-3 space-y-0.5 overflow-hidden rounded-xl">
                 {l.map((x, i) => (
@@ -183,6 +224,7 @@ export function TelaTreino({ id, sair, terminou }: { id: string; sair: () => voi
               <div className="mt-2 flex items-center justify-between"><span className="text-suave">Número de séries</span>
                 <Passo rotulo="séries" texto={l.length} menos={l.length > 1 && l.some(x => !x.concluida) ? async () => { const d = await t.tirarSerie(id, eid); if (d) avisar('Série removida', d) } : undefined} mais={() => t.adicionarSerie(id, eid)} />
               </div>
+              {aoVivo && feitas < l.length && <button type="button" onClick={() => setAberto({ q: 'ocupado', ex: eid })} className="mt-1 -mb-1 min-h-12 font-semibold text-tinta">Aparelho ocupado</button>}
             </section>
           )
         })}
@@ -232,6 +274,10 @@ export function TelaTreino({ id, sair, terminou }: { id: string; sair: () => voi
           </div>
         </Folha>
       )}
+      {aberto?.q === 'ocupado' && exs.get(aberto.ex) && <Ocupado sessao={sessao} ex={exs.get(aberto.ex)!} fechar={fechar} pode={pendentes.some(x => x.exercicioId !== aberto.ex)} buscar={() => setAberto({ q: 'trocar', ex: aberto.ex })}
+        depois={async () => { const d = await t.deixarParaDepois(id, aberto.ex); fechar(); if (d) avisar(`${exs.get(aberto.ex)!.nome} ficou para depois`, d) }}
+        trocar={async e => { await t.trocarExercicio(id, aberto.ex, e.id); fechar() }} />}
+      {aberto?.q === 'tempo' && <PoucoTempo id={id} fechar={fechar} escolher={async m => { const x = await t.encurtarTreino(id, m); fechar(); if (x) avisar(`Treino cortado para cerca de ${Math.round(x.minutos)} min`, x.desfazer) }} />}
       {editada && (
         <Folha titulo="Série" fechar={fechar}>
           <div className="space-y-4">
@@ -253,6 +299,7 @@ export function TelaTreino({ id, sair, terminou }: { id: string; sair: () => voi
             <CampoTexto rotulo="Nome" valor={sessao.nome} aoMudar={nome => nome && t.editarSessao(id, { nome })} />
             <Campo rotulo="Data"><input type="date" max={dataLocal()} value={sessao.data} className={CAIXA} onChange={e => { const d = e.target.value; if (d && d <= dataLocal()) void t.editarSessao(id, { data: d }) }} /></Campo>
             <CampoTexto rotulo="Observação" linhas={3} valor={sessao.observacao} aoMudar={observacao => t.editarSessao(id, { observacao })} />
+            {aoVivo && pendentes.length > 0 && <Botao className="w-full" onClick={() => setAberto({ q: 'tempo' })}>Tenho pouco tempo</Botao>}
             {aoVivo && <Chave rotulo="Dia leve" detalhe="Reduz a carga das séries que faltam. Fica fora de recordes e comparações." ligada={!!sessao.leve} aoMudar={v => void t.mudarLeve(id, v)} />}
             {aoVivo && <Botao estilo="perigo" className="w-full" onClick={async () => { const d = await t.excluirSessao(id); avisar('Treino descartado', d); sair() }}>Descartar treino</Botao>}
           </div>

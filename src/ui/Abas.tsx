@@ -7,6 +7,9 @@ import { dataCurta, dataLocal, dataLonga, haQuanto, paraDate } from '../dominio/
 import { juntar, num, plural, resumoSeries } from '../dominio/formato.ts'
 import { regioes, segundaFeira, somarDias } from '../dominio/evolucao.ts'
 import { cor } from './Historico.tsx'
+import { encurtar, itemTempo, minutosDe } from '../dominio/plano.ts'
+import { CartaoBackup } from './Copia.tsx'
+import { TEMPOS } from './Treino.tsx'
 import type { Sessao } from '../dominio/tipos.ts'
 import { Botao, CAIXA, Campo, Chave, Folha, Icone, Opcoes, Tela, useAviso } from './base.tsx'
 import type { Atualizacao } from './atualizacao.ts'
@@ -25,15 +28,21 @@ export const LinhaSessao = ({ s, tocar }: { s: Sessao; tocar: () => void }) => (
 )
 
 /** Ver a rotina não começa nada: o treino só nasce no botão. */
-function VerRotina({ id, data, aberta, fechar, comecar, editar }: { id: string; data?: string; aberta: boolean; fechar: () => void; comecar: (leve: boolean) => void; editar: () => void }) {
-  const [leve, setLeve] = useState<boolean>()
+function VerRotina({ id, data, aberta, fechar, comecar, editar }: { id: string; data?: string; aberta: boolean; fechar: () => void; comecar: (leve: boolean, minutos: number | null) => void; editar: () => void }) {
+  const [leve, setLeve] = useState<boolean>(), [tempo, setTempo] = useState<number | null>(null), ritmo = useLiveQuery(() => t.meuRitmo())
   const p = useLiveQuery(() => t.previaRotina(id, data, leve), [id, data, leve])
-  if (!p) return null
+  if (!p || ritmo === undefined) return null
+  const itens = p.itens.map(i => itemTempo(i.ex, i.series)), cortado = tempo === null ? itens : encurtar(itens, tempo, ritmo)
+  const total = minutosDe(itens, ritmo), tempos = TEMPOS.filter(x => x <= total * 0.9)
   return (
-    <Folha titulo={p.rotina.nome} fechar={fechar} rodape={<div className="flex gap-2"><Botao className="min-h-16 px-5" onClick={editar}>Editar</Botao><Botao estilo="marca" className="min-h-16 flex-1 text-lg" disabled={aberta || !p.itens.length} onClick={() => comecar(p.leve)}>{p.leve ? 'Começar treino leve' : 'Começar treino'}</Botao></div>}>
+    <Folha titulo={p.rotina.nome} fechar={fechar} rodape={<div className="flex gap-2"><Botao className="min-h-16 px-5" onClick={editar}>Editar</Botao><Botao estilo="marca" className="min-h-16 flex-1 text-lg" disabled={aberta || !p.itens.length} onClick={() => comecar(p.leve, tempo)}>{p.leve ? 'Começar treino leve' : 'Começar treino'}</Botao></div>}>
       {aberta && <p className="pb-2 text-suave">Há um treino aberto. Termine-o ou descarte-o para começar este.</p>}
       {!p.itens.length ? <p className="py-4 text-suave">Esta rotina ainda não tem exercícios.</p> : <div className="mb-1 rounded-xl bg-alto px-4"><Chave rotulo="Dia leve" detalhe="Cargas menores, sem contar como piora." ligada={p.leve} aoMudar={setLeve} /></div>}
-      <ul className="divide-y divide-linha">{p.itens.map(({ ex, series, ultima, sugestao }) => <li key={ex.id} className="py-2.5"><span className="flex justify-between gap-3"><span className="font-semibold">{ex.nome}</span><span className="n shrink-0 text-sm text-suave">{ultima ? dataCurta(ultima) : 'nunca feito'}</span></span><span className="n block text-suave">{ultima ? resumoSeries(series.filter(s => s.tipo !== 'aquecimento')) : plural(series.length, 'série', 'séries')}</span>{sugestao && <span className="n block font-semibold text-tinta">Dá para subir para {num(sugestao.para)} kg</span>}</li>)}</ul>
+      {tempos.length > 0 && <div role="radiogroup" aria-label="Quanto tempo você tem" className="my-3">
+        <p className="n mb-2 text-suave">Cerca de {Math.round(minutosDe(cortado, ritmo))} min. Tem menos tempo?</p>
+        <div className="flex gap-2">{[null, ...tempos].map(x => <button key={x ?? 0} type="button" role="radio" aria-checked={x === tempo} onClick={() => setTempo(x)} className={`n min-h-12 flex-1 rounded-xl font-semibold ${x === tempo ? 'bg-marca text-sobre' : 'bg-alto'}`}>{x ?? 'Todo'}</button>)}</div>
+      </div>}
+      <ul className="divide-y divide-linha">{p.itens.map(({ ex, series, ultima, sugestao }, k) => cortado[k].series === 0 && itens[k].series > 0 ? <li key={ex.id} className="flex justify-between gap-3 py-2.5 text-suave"><span className="line-through">{ex.nome}</span><span className="shrink-0 text-sm">fora hoje</span></li> : <li key={ex.id} className="py-2.5"><span className="flex justify-between gap-3"><span className="font-semibold">{ex.nome}</span><span className="n shrink-0 text-sm text-suave">{ultima ? dataCurta(ultima) : 'nunca feito'}</span></span><span className="n block text-suave">{ultima ? resumoSeries(series.filter(s => s.tipo !== 'aquecimento').slice(0, cortado[k].series)) : plural(cortado[k].series, 'série', 'séries')}</span>{sugestao && <span className="n block font-semibold text-tinta">Dá para subir para {num(sugestao.para)} kg</span>}</li>)}</ul>
     </Folha>
   )
 }
@@ -89,7 +98,7 @@ export function AbaTreino({ abrirTreino, abrirRotina, abrirCopia, novaVersao, at
         {novaVersao && <div className={FAIXA}><span className="flex-1">Há uma versão nova.{aberta && ' Atualizar não perde nada do treino aberto.'}</span><Botao estilo="marca" onClick={atualizar}>Atualizar</Botao></div>}
         {!recentes.length && !rotinas.length && !aberta && (instalado() || !ehIOS()) && <div className="rounded-xl bg-painel p-4"><p className="font-bold">Traga seus treinos prontos</p><p className="mt-1 text-suave">O arquivo do histórico traz suas rotinas, com as últimas cargas e repetições já preenchidas.</p><Botao estilo="marca" className="mt-3 w-full" onClick={abrirCopia}>Importar meus treinos</Botao></div>}
         {d.semanaLeve && <div className={FAIXA}><span className="n flex-1"><strong>Semana leve</strong> até {dataCurta(d.semanaLeve)}</span><Botao onClick={() => salvarConfig({ semanaLeve: undefined })}>Encerrar</Botao></div>}
-        {d.copia.lembrar && !aberta && <div className={FAIXA}><span className="flex-1">{d.copia.ultimo ? `Último backup ${haQuanto(dataLocal(new Date(d.copia.ultimo)))}.` : 'Você ainda não fez backup.'} {plural(d.copia.novos, 'treino novo', 'treinos novos')} sem cópia.</span><Botao onClick={abrirCopia}>Backup</Botao></div>}
+        {d.copia.lembrar && !aberta && <CartaoBackup sit={d.copia} />}
         {passada && !aberta && <div className={FAIXA}><span className="flex-1">Registrando em <strong>{dataLonga(passada).toLowerCase()}</strong>.</span><Botao onClick={() => setData(null)}>Cancelar</Botao></div>}
       </div>
       <section className="mt-6">
@@ -104,7 +113,7 @@ export function AbaTreino({ abrirTreino, abrirRotina, abrirCopia, novaVersao, at
         <h2 className="placa mb-2 text-lg">Outro jeito de começar</h2>
         <div className="grid grid-cols-2 gap-2"><Botao disabled={!recentes.length} onClick={() => setFolha('repetir')}>Repetir um treino</Botao><Botao onClick={() => setFolha('data')}>Data passada</Botao>{prox && <Botao className="col-span-2" onClick={vazio}>Treino vazio</Botao>}</div>
       </section>}
-      {vendo && <VerRotina id={vendo} data={passada} aberta={!!aberta} fechar={() => setVendo(null)} editar={() => abrirRotina(vendo)} comecar={leve => comecar(() => t.iniciarRotina(vendo, passada, leve))} />}
+      {vendo && <VerRotina id={vendo} data={passada} aberta={!!aberta} fechar={() => setVendo(null)} editar={() => abrirRotina(vendo)} comecar={(leve, minutos) => comecar(async () => { const id = await t.iniciarRotina(vendo, passada, leve); if (minutos !== null) await t.encurtarTreino(id, minutos); return id })} />}
       {folha === 'repetir' && <Folha titulo="Repetir qual treino?" fechar={() => setFolha(null)}>{recentes.map(s => <LinhaSessao key={s.id} s={s} tocar={() => comecar(() => t.repetirSessao(s.id, passada))} />)}</Folha>}
       {folha === 'data' && <Folha titulo="Registrar em data passada" fechar={() => setFolha(null)}>
         <Campo rotulo="Dia do treino"><input type="date" max={hoje} value={data ?? hoje} onChange={e => setData(e.target.value && e.target.value <= hoje ? e.target.value : null)} className={CAIXA} /></Campo>

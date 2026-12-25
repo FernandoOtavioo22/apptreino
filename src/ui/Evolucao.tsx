@@ -4,9 +4,11 @@ import { db, lerConfig, salvarConfig } from '../dados/db.ts'
 import { dataCurta, dataLocal, haQuanto } from '../dominio/datas.ts'
 import * as ev from '../dominio/evolucao.ts'
 import { kg, num, plural, resumoSeries, sufixoCarga } from '../dominio/formato.ts'
-import { GRUPOS, type Grupo } from '../dominio/tipos.ts'
+import { GRUPOS, type Exercicio, type Grupo } from '../dominio/tipos.ts'
 import { normalizar } from '../dominio/busca.ts'
-import { Botao, BotaoIcone, CAIXA, Folha, Icone, Passo, Tela } from './base.tsx'
+import { trocarNasRotinas, substitutos, type Substituto } from '../dados/treino.ts'
+import { planoParado } from '../dominio/plano.ts'
+import { Botao, BotaoIcone, CAIXA, Folha, Icone, Passo, Tela, useAviso } from './base.tsx'
 import { Grafico } from './Grafico.tsx'
 
 export function AbaEvolucao({ abrir }: { abrir: (id: string) => void }) {
@@ -19,7 +21,7 @@ export function AbaEvolucao({ abrir }: { abrir: (id: string) => void }) {
   const linhas: ev.LinhaSemana[] = [...feitas, ...GRUPOS.filter(g => metas[g] && !feitas.some(l => l.grupo === g)).map(g => ({ grupo: g, series: 0, ultima: null }))], comMeta = GRUPOS.filter(g => metas[g]), max = Math.max(1, ...linhas.map(l => Math.max(l.series, metas[l.grupo] ?? 0))), total = linhas.reduce((n, l) => n + l.series, 0)
   const datas = new Map(d.sessoes.map(s => [s.id, s.data])), ultima = new Map<string, string>()
   for (const s of d.series) { const x = datas.get(s.sessaoId); if (x && s.concluida && x > (ultima.get(s.exercicioId) ?? '')) ultima.set(s.exercicioId, x) }
-  const parados = ev.parados(d.exs, d.sessoes, d.series, hoje)
+  const parados = ev.parados(d.exs, d.sessoes, d.series, hoje).map(p => ({ ...p, plano: planoParado(p.ultimos, p.ex) }))
   const lista = d.exs.filter(e => ultima.has(e.id) && [e.nome, ...e.apelidos].some(n => normalizar(n).includes(normalizar(texto))))
   return (
     <Tela titulo="Evolução">
@@ -48,8 +50,8 @@ export function AbaEvolucao({ abrir }: { abrir: (id: string) => void }) {
         </section>
         {parados.length > 0 && <section className="mt-6">
           <h2 className="n flex items-baseline justify-between placa text-lg">Parados <span className="text-sm font-normal text-suave">{plural(parados.length, 'exercício', 'exercícios')}</span></h2>
-          <p className="text-sm text-suave">Sem subir carga nem repetições há 6 semanas ou mais.</p>
-          {(todos ? parados : parados.slice(0, 4)).map(p => <button key={p.ex.id} type="button" onClick={() => abrir(p.ex.id)} className="flex min-h-16 w-full items-center gap-2 border-b border-linha py-2 text-left"><span className="min-w-0 flex-1"><span className="block truncate">{p.ex.nome}</span><span className="n block text-sm text-suave">desde {dataCurta(p.desde)}, {plural(p.treinos, 'treino', 'treinos')}</span></span><span className="n font-semibold">{kg(p.carga)}</span><Icone n="seta" t={18} /></button>)}
+          <p className="text-sm text-suave">Sem subir carga nem repetições há 6 semanas ou mais. Toque para ver o plano.</p>
+          {(todos ? parados : parados.slice(0, 4)).map(p => <button key={p.ex.id} type="button" onClick={() => abrir(p.ex.id)} className="flex min-h-16 w-full items-center gap-2 border-b border-linha py-2 text-left"><span className="min-w-0 flex-1"><span className="block truncate">{p.ex.nome}</span><span className="n block text-sm text-suave">desde {dataCurta(p.desde)}, {plural(p.treinos, 'treino', 'treinos')}</span>{p.plano && <span className="n block text-sm font-semibold text-tinta">{p.plano.titulo}</span>}</span><span className="n font-semibold">{kg(p.carga)}</span><Icone n="seta" t={18} /></button>)}
           {parados.length > 4 && <button type="button" onClick={() => setTodos(!todos)} className="min-h-12 w-full font-semibold text-tinta">{todos ? 'Mostrar menos' : `Ver todos os ${parados.length}`}</button>}
         </section>}
         <section className="mt-6">
@@ -92,7 +94,7 @@ export function TelaExercicio({ id, voltar, abrirSessao }: { id: string; voltar:
     const ex = await db.exercicios.get(id), series = await db.series.where({ exercicioId: id }).toArray()
     if (!ex) return null
     const sessoes = (await db.sessoes.bulkGet([...new Set(series.map(s => s.sessaoId))])).filter(s => !!s).filter(s => s.status === 'concluida')
-    return { ex, ps: ev.pontos(ex, series, sessoes) }
+    return { ex, ps: ev.pontos(ex, series, sessoes), parado: ev.parados([ex], sessoes, series, dataLocal())[0] }
   }, [id])
   if (!d) return null
   const { ex, ps } = d
@@ -102,6 +104,7 @@ export function TelaExercicio({ id, voltar, abrirSessao }: { id: string; voltar:
   const dados = noPeriodo.filter(p => !p.leve).flatMap(p => { const v = p[m]; return v === null || (m === 'volume' && !v) ? [] : [{ data: p.data, valor: v }] })
   return (
     <Tela titulo={ex.nome} voltar={voltar}>
+      {d.parado && <PlanoParado p={d.parado} />}
       <div className="space-y-2">
         {opcoes.length > 1 && <Faixa rotulo="Medida" itens={opcoes.map(o => [MEDIDAS[o][0], o])} valor={m} mudar={setMedida} />}
         <Faixa rotulo="Período" itens={PERIODOS} valor={meses} mudar={setMeses} />
@@ -123,4 +126,28 @@ export function TelaExercicio({ id, voltar, abrirSessao }: { id: string; voltar:
       </section>
     </Tela>
   )
+}
+
+/** O que fazer com um exercício que não anda: um passo pequeno ou trocar. */
+function PlanoParado({ p }: { p: ev.Parado }) {
+  const avisar = useAviso(), [trocando, setTrocando] = useState(false), plano = planoParado(p.ultimos, p.ex)
+  const d = useLiveQuery(async () => {
+    const rotinas = (await db.rotinas.toArray()).filter(r => r.itens.some(i => i.exercicioId === p.ex.id))
+    return { rotinas: rotinas.map(r => r.nome), opcoes: await substitutos(p.ex.id, rotinas.flatMap(r => r.itens.map(i => i.exercicioId))) }
+  }, [p.ex.id])
+  return (
+    <section className="mb-5 rounded-xl bg-painel p-4">
+      <p className="n text-sm text-suave">Parado desde {dataCurta(p.desde)}, {plural(p.treinos, 'treino', 'treinos')}</p>
+      {plano && <><h2 className="n placa mt-1 text-xl">{plano.titulo}</h2><p className="n mt-1 text-suave">{plano.texto}</p></>}
+      {d && d.rotinas.length > 0 && d.opcoes.length > 0 && <Botao className="mt-3 w-full" onClick={() => setTrocando(true)}>Trocar por outro exercício</Botao>}
+      {trocando && d && <Folha titulo="Trocar por" fechar={() => setTrocando(false)}>
+        <p className="pb-2 text-suave">Muda em {d.rotinas.join(' e ')}. O histórico de {p.ex.nome} continua guardado.</p>
+        <ListaSubstitutos opcoes={d.opcoes} escolher={async e => { const x = await trocarNasRotinas(p.ex.id, e.id); setTrocando(false); avisar(`${e.nome} entrou no lugar`, x.desfazer) }} />
+      </Folha>}
+    </section>
+  )
+}
+
+export function ListaSubstitutos({ opcoes, escolher }: { opcoes: Substituto[]; escolher: (e: Exercicio) => void }) {
+  return <ul className="divide-y divide-linha">{opcoes.map(({ ex, ultima }) => <li key={ex.id}><button type="button" onClick={() => escolher(ex)} className="flex min-h-16 w-full items-center gap-3 py-2 text-left"><span className="min-w-0 flex-1"><span className="block font-semibold">{ex.nome}</span><span className="n block text-sm text-suave">{ultima ? `${resumoSeries(ultima.series.filter(s => s.tipo !== 'aquecimento'))} (${dataCurta(ultima.data)})` : 'Nunca feito'}</span></span><Icone n="seta" t={18} /></button></li>)}</ul>
 }
